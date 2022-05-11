@@ -109,11 +109,31 @@ static const struct simple_mfd_data spacemit_p1 = {
 	.mfd_cell_size = ARRAY_SIZE(spacemit_p1_cells),
 };
 
+static const struct regmap_config regmap_config_sm5708 = {
+	.cache_type = REGCACHE_FLAT,
+	.num_reg_defaults_raw = 0x40,
+	.reg_bits = 8,
+	.val_bits = 8,
+	.volatile_table = &(const struct regmap_access_table) {
+		.yes_ranges = (const struct regmap_range[]) {
+			regmap_reg_range(0x00, 0x03), /* INT0-3 */
+			regmap_reg_range(0x08, 0x0d), /* STATUS0-3 */
+			regmap_reg_range(0x38, 0x3f),
+		},
+		.n_yes_ranges = 3,
+	},
+};
+
+static const struct simple_mfd_data siliconmitus_sm5708 = {
+	.regmap_config = &regmap_config_sm5708,
+};
+
 static const struct of_device_id simple_mfd_i2c_of_match[] = {
 	{ .compatible = "delta,tn48m-cpld" },
 	{ .compatible = "fsl,ls1028aqds-fpga" },
 	{ .compatible = "fsl,lx2160aqds-fpga" },
 	{ .compatible = "kontron,sl28cpld" },
+	{ .compatible = "siliconmitus,sm5708", .data = &siliconmitus_sm5708 },
 	{ .compatible = "maxim,max5970", .data = &maxim_max5970},
 	{ .compatible = "maxim,max5978", .data = &maxim_max5970},
 	{ .compatible = "maxim,max77705-battery", .data = &maxim_mon_max77705},
