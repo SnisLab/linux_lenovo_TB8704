@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/display/panel/lenovo,tb8704f-innolux-nt51021b.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Innolux 8" 1200x1920 DSI panel (Novatek NT51021B) of the Lenovo TB-8704F
+
+description:
+  Video-mode MIPI DSI panel (4 lanes, RGB888) with a Novatek NT51021B driver IC,
+  used in the Lenovo Tab 4 8 Plus. The backlight level is set with DCS
+  commands; a separate GPIO enables the backlight supply.
+
+allOf:
+  - $ref: panel-common.yaml#
+
+properties:
+  compatible:
+    const: lenovo,tb8704f-innolux-nt51021b
+
+  reg:
+    maxItems: 1
+
+  vdd-supply:
+    description: Panel analog supply (2.85 V)
+
+  vddio-supply:
+    description: Panel I/O supply (1.8 V)
+
+  enable-gpios:
+    maxItems: 1
+    description: LCD enable
+
+  backlight-gpios:
+    maxItems: 1
+    description: Backlight enable
+
+  reset-gpios: true
+  port: true
+
+required:
+  - compatible
+  - reg
+  - vdd-supply
+  - vddio-supply
+  - enable-gpios
+  - backlight-gpios
+  - port
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    dsi {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        panel@0 {
+            compatible = "lenovo,tb8704f-innolux-nt51021b";
+            reg = <0>;
+            vdd-supply = <&pm8953_l17>;
+            vddio-supply = <&pm8953_l6>;
+            enable-gpios = <&tlmm 61 GPIO_ACTIVE_HIGH>;
+            backlight-gpios = <&tlmm 46 GPIO_ACTIVE_HIGH>;
+
+            port {
+                endpoint {
+                    remote-endpoint = <&dsi0_out>;
+                };
+            };
+        };
+    };
+...
