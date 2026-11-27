@@ -8,6 +8,7 @@
 struct aw8738_priv {
 	struct gpio_desc *gpiod_mode;
 	unsigned int mode;
+	unsigned int enable_delay_ms;
 };
 
 static int aw8738_drv_event(struct snd_soc_dapm_widget *w,
@@ -19,6 +20,9 @@ static int aw8738_drv_event(struct snd_soc_dapm_widget *w,
 
 	switch (event) {
 	case SND_SOC_DAPM_POST_PMU:
+		/* let the source (e.g. a headphone PA) settle first: less pop */
+		if (aw->enable_delay_ms)
+			msleep(aw->enable_delay_ms);
 		for (i = 0; i < aw->mode; i++) {
 			gpiod_set_value_cansleep(aw->gpiod_mode, 0);
 			udelay(2);
@@ -77,6 +81,8 @@ static int aw8738_probe(struct platform_device *pdev)
 	ret = device_property_read_u32(dev, "awinic,mode", &aw->mode);
 	if (ret)
 		return -EINVAL;
+
+	device_property_read_u32(dev, "awinic,enable-delay-ms", &aw->enable_delay_ms);
 
 	return devm_snd_soc_register_component(&pdev->dev,
 					       &aw8738_component_driver,
