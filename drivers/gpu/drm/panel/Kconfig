@@ -251,6 +251,16 @@ config DRM_PANEL_INNOLUX_EJ030NA
           320x480 3.0" panel as found in the RS97 V2.1, RG300(non-ips)
           and LDK handheld gaming consoles.
 
+config DRM_PANEL_INNOLUX_NT51021B
+	tristate "Innolux NT51021B 1200x1920 DSI panel (Lenovo TB-8704F)"
+	depends on OF
+	depends on DRM_MIPI_DSI
+	depends on BACKLIGHT_CLASS_DEVICE
+	help
+	  Say Y here to enable support for the Innolux 8" 1200x1920 video mode
+	  DSI panel with a Novatek NT51021B controller found in the Lenovo
+	  Tab 4 8 Plus (TB-8704F).
+
 config DRM_PANEL_INNOLUX_P079ZCA
 	tristate "Innolux P079ZCA panel"
 	depends on OF
