@@ -975,6 +975,20 @@ static irqreturn_t smbchg_handle_usb_source_detect(int irq, void *data)
 		}
 	}
 
+	/*
+	 * SDPs are not covered by AICL. Allow the USB 2.0 configured current
+	 * (500 mA) so the device charges without help from user space; user
+	 * space may still raise or lower it via input_current_limit.
+	 */
+	if (usb_present && usb_type == POWER_SUPPLY_USB_TYPE_SDP) {
+		ret = smbchg_usb_set_ilim(chip, 500000);
+		if (ret < 0)
+			dev_err(chip->dev, "Failed to set SDP current limit: %pe\n",
+				ERR_PTR(ret));
+		else
+			smbchg_usb_enable(chip, true);
+	}
+
 	smbchg_extcon_update(chip);
 	power_supply_changed(chip->usb_psy);
 
