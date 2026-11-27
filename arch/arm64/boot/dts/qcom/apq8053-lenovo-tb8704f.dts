@@ -1,10 +1,6 @@
-// SPDX-License-Identifier: GPL-2.0-only
+// SPDX-License-Identifier: BSD-3-Clause
 /*
  * Copyright (c) 2026 SnisLab
- *
- * Partial Device Tree scaffold for the Lenovo Tab 4 8 Plus with
- * evidence-backed eMMC/UART-console, volume-up key, and ramoops descriptions.
- * This is not a bootable or hardware-ready TB-8704F description.
  */
 
 /dts-v1/;
@@ -12,6 +8,8 @@
 #include <dt-bindings/arm/qcom,ids.h>
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/thermal/thermal.h>
+#include <dt-bindings/usb/pd.h>
 
 #include "msm8953.dtsi"
 #include "pm8953.dtsi"
@@ -25,29 +23,77 @@
 	qcom,msm-id = <QCOM_ID_APQ8053 0>;
 	qcom,board-id = <8 0>;
 
-	reserved-memory {
-		ramoops@8ee00000 {
-			compatible = "ramoops";
-			reg = <0x0 0x8ee00000 0x0 0x80000>;
-			record-size = <0x5000>;
-			console-size = <0x40000>;
-			pmsg-size = <0x20000>;
-			ftrace-size = <0x15000>;
-		};
+	battery: battery {
+		compatible = "simple-battery";
+		charge-full-design-microamp-hours = <5046000>;
+		constant-charge-current-max-microamp = <1000000>;
+		voltage-min-design-microvolt = <3400000>;
+		voltage-max-design-microvolt = <4400000>;
 	};
 
 	aliases {
+		mmc0 = &sdhc_1; /* eMMC */
+		mmc1 = &sdhc_2; /* microSD */
 		serial0 = &uart_0;
 	};
 
 	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
 		stdout-path = "serial0:115200n8";
+
+		/* Panel is left running by LK (continuous splash) */
+		framebuffer@90001000 {
+			compatible = "simple-framebuffer";
+			reg = <0x0 0x90001000 0x0 (1200 * 1920 * 3)>;
+			width = <1200>;
+			height = <1920>;
+			stride = <(1200 * 3)>;
+			format = "r8g8b8";
+		};
+	};
+
+	/* Touch AVDD: GPIO131-switched LDO (stock FDT goodix,power_ldo-gpio) */
+	ts_avdd: regulator-ts-avdd {
+		compatible = "regulator-fixed";
+		regulator-name = "ts_avdd";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		gpio = <&tlmm 131 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <2000>;
+	};
+
+	/*
+	 * 2x Awinic AW87318 class-D (one-wire pulse mode, same protocol as AW8738),
+	 * fed from the PM8953 HPHL/HPHR outputs. Lenovo P3590 uses mode 5.
+	 */
+	speaker_amp_l: audio-amplifier-l {
+		compatible = "awinic,aw8738";
+		mode-gpios = <&tlmm 134 GPIO_ACTIVE_HIGH>;
+		awinic,mode = <5>;
+		awinic,enable-delay-ms = <300>;
+		sound-name-prefix = "Speaker Amp L";
+		pinctrl-0 = <&spk_pa_l_default>;
+		pinctrl-names = "default";
+	};
+
+	speaker_amp_r: audio-amplifier-r {
+		compatible = "awinic,aw8738";
+		mode-gpios = <&tlmm 6 GPIO_ACTIVE_HIGH>;
+		awinic,mode = <5>;
+		awinic,enable-delay-ms = <300>;
+		sound-name-prefix = "Speaker Amp R";
+		pinctrl-0 = <&spk_pa_r_default>;
+		pinctrl-names = "default";
 	};
 
 	gpio-keys {
 		compatible = "gpio-keys";
 		pinctrl-names = "default";
-		pinctrl-0 = <&gpio_key_default>;
+		pinctrl-0 = <&gpio_key_default>, <&hall_default>;
 
 		key-volume-up {
 			label = "volume_up";
@@ -55,50 +101,703 @@
 			linux,code = <KEY_VOLUMEUP>;
 			debounce-interval = <15>;
 		};
+
+		/* AH1887 hall switches: "cover" and "holder" (stock hall-switch node) */
+		event-hall-cover {
+			label = "Hall cover";
+			gpios = <&tlmm 44 GPIO_ACTIVE_LOW>;
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_LID>;
+			linux,can-disable;
+			debounce-interval = <15>;
+		};
+
+		event-hall-holder {
+			label = "Hall holder";
+			gpios = <&tlmm 59 GPIO_ACTIVE_LOW>;
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_DOCK>;
+			linux,can-disable;
+			debounce-interval = <15>;
+		};
 	};
 
-	vph_pwr: vph-pwr-regulator {
-		compatible = "regulator-fixed";
-		regulator-name = "vph_pwr";
-		regulator-always-on;
-		regulator-boot-on;
+	reserved-memory {
+		/*
+		 * Stock FDT other_ext_region: 0x83300000..0x86afffff (no-map).
+		 * The generic msm8953.dtsi only covers 0x85b00000..0x867fffff of
+		 * it; Linux using the rest as RAM causes synchronous external
+		 * aborts (TZ/XPU protected memory).
+		 */
+		other_ext_lo: memory@83300000 {
+			reg = <0x0 0x83300000 0x0 0x2800000>;
+			no-map;
+		};
+
+		other_ext_hi: memory@86800000 {
+			reg = <0x0 0x86800000 0x0 0x300000>;
+			no-map;
+		};
+
+		ramoops@8ee00000 {
+			compatible = "ramoops";
+			reg = <0x0 0x8ee00000 0x0 0x80000>;
+
+			console-size = <0x40000>;
+			ftrace-size = <0x15000>;
+			record-size = <0x5000>;
+			pmsg-size = <0x2000>;
+		};
 	};
 };
 
 &uart_0 {
-	pinctrl-names = "default";
-	pinctrl-0 = <&uart_console_active>;
+	status = "okay";
+};
 
+&pmi8950_smbcharger {
+	monitored-battery = <&battery>;
+	/* OTG VBUS is switched by the TUSB422 Type-C controller, not the ID pin */
+	qcom,otg-command-control;
 	status = "okay";
 };
 
 &rpm_requests {
 	regulators {
 		compatible = "qcom,rpm-pm8953-regulators";
-		vdd_s4-supply = <&vph_pwr>;
-		vdd_l4_l5_l6_l7_l16_l19-supply = <&pm8953_s4>;
-		vdd_l8_l11_l12_l13_l14_l15-supply = <&vph_pwr>;
 
+		/* codec tx/rx/cx and LDO parent (stock range 1.9-2.05 V) */
 		pm8953_s4: s4 {
 			regulator-min-microvolt = <1900000>;
 			regulator-max-microvolt = <2050000>;
 		};
 
+		/* DSI vdda (stock FDT: 1.224 V) */
+		pm8953_s3: s3 {
+			regulator-min-microvolt = <1224000>;
+			regulator-max-microvolt = <1224000>;
+		};
+
+		pm8953_l3: l3 {
+			regulator-min-microvolt = <925000>;
+			regulator-max-microvolt = <925000>;
+		};
+
+		/* eMMC VCCQ, TB-8704F stock FDT (values as in the evidence-backed scaffold) */
 		pm8953_l5: l5 {
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1800000>;
 		};
 
+		/* 1.8 V: DSI vddio + touch I2C pull-ups; panel runs from LK splash */
+		pm8953_l6: l6 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-always-on;
+		};
+
+		pm8953_l7: l7 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1900000>;
+		};
+
+		/* WCNSS iris PA (stock FDT 3.0-3.3 V) */
+		pm8953_l9: l9 {
+			regulator-min-microvolt = <3000000>;
+			regulator-max-microvolt = <3300000>;
+		};
+
+		/* eMMC VCC */
 		pm8953_l8: l8 {
 			regulator-min-microvolt = <2900000>;
 			regulator-max-microvolt = <2900000>;
 		};
+
+		/* panel vdd 2.85 V (stock FDT panel-supply-entry vdd) */
+		pm8953_l17: l17 {
+			regulator-min-microvolt = <2850000>;
+			regulator-max-microvolt = <2850000>;
+			regulator-always-on;
+		};
+
+		/* WCNSS iris RFA (stock FDT 1.2-1.35 V) */
+		pm8953_l19: l19 {
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1350000>;
+		};
+
+		pm8953_l13: l13 {
+			regulator-min-microvolt = <3125000>;
+			regulator-max-microvolt = <3125000>;
+		};
+
+		/* microSD VDD / VDD-IO (stock sdhc2: 2.95 V, 1.8-2.95 V) */
+		pm8953_l11: l11 {
+			regulator-min-microvolt = <2950000>;
+			regulator-max-microvolt = <2950000>;
+		};
+
+		pm8953_l12: l12 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <2950000>;
+		};
+
+		/* camera AVDD (stock cam_vana 2.8 V) */
+		pm8953_l22: l22 {
+			regulator-min-microvolt = <2800000>;
+			regulator-max-microvolt = <2800000>;
+		};
+
+		/* camera DVDD (stock cam_vdig 1.2 V) */
+		pm8953_l23: l23 {
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+		};
 	};
+};
+
+&camss {
+	vdda-supply = <&pm8953_s3>;
+	status = "okay";
+
+	ports {
+		port@0 {
+			reg = <0>;
+			csiphy0_ep: endpoint {
+				clock-lanes = <7>;
+				data-lanes = <0 1>;
+				remote-endpoint = <&rear_cam_ep>;
+			};
+		};
+
+		port@2 {
+			reg = <2>;
+			csiphy2_ep: endpoint {
+				clock-lanes = <7>;
+				data-lanes = <0 1>;
+				remote-endpoint = <&front_cam_ep>;
+			};
+		};
+	};
+};
+
+&cci {
+	pinctrl-0 = <&cci0_default>, <&cci1_default>,
+		    <&camss_mclk0_default>, <&camss_mclk1_default>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&cci_i2c0 {
+	/* rear camera focus motor (stock actuator@18, 8-bit address, VAF L17) */
+	rear_vcm: camera-lens@c {
+		compatible = "dongwoon,dw9718s";
+		reg = <0x0c>;
+		vdd-supply = <&pm8953_l17>;
+	};
+
+	/* rear camera (stock camera@0: CSIPHY0, MCLK0, reset GPIO39) */
+	camera@10 {
+		compatible = "sony,imx219";
+		reg = <0x10>;
+		clocks = <&gcc GCC_CAMSS_MCLK0_CLK>;
+		assigned-clocks = <&gcc GCC_CAMSS_MCLK0_CLK>;
+		assigned-clock-rates = <24000000>;
+		/* XCLR, driven high to run */
+		reset-gpios = <&tlmm 39 GPIO_ACTIVE_HIGH>;
+		VANA-supply = <&pm8953_l22>;
+		VDIG-supply = <&cam_vio>;
+		VDDL-supply = <&pm8953_l23>;
+		orientation = <1>;
+		rotation = <90>;
+		lens-focus = <&rear_vcm>;
+
+		port {
+			rear_cam_ep: endpoint {
+				data-lanes = <1 2>;
+				link-frequencies = /bits/ 64 <456000000>;
+				remote-endpoint = <&csiphy0_ep>;
+			};
+		};
+	};
+};
+
+&cci_i2c1 {
+	/* front camera (stock camera@2: CSIPHY2, MCLK1 pin, reset GPIO129) */
+	/* stock sensor library: 8-bit slave address 0x20 */
+	camera@10 {
+		compatible = "ovti,ov5695";
+		reg = <0x10>;
+		clocks = <&gcc GCC_CAMSS_MCLK1_CLK>;
+		clock-names = "xvclk";
+		assigned-clocks = <&gcc GCC_CAMSS_MCLK1_CLK>;
+		assigned-clock-rates = <24000000>;
+		reset-gpios = <&tlmm 129 GPIO_ACTIVE_LOW>;
+		avdd-supply = <&pm8953_l22>;
+		dovdd-supply = <&cam_vio>;
+		dvdd-supply = <&pm8953_l23>;
+		orientation = <0>;
+		rotation = <270>;
+
+		port {
+			front_cam_ep: endpoint {
+				data-lanes = <1 2>;
+				link-frequencies = /bits/ 64 <420000000>;
+				remote-endpoint = <&csiphy2_ep>;
+			};
+		};
+	};
+};
+
+&hsusb_phy {
+	vdd-supply = <&pm8953_l3>;
+	vdda-pll-supply = <&pm8953_l7>;
+	vdda-phy-dpdm-supply = <&pm8953_l13>;
+	status = "okay";
+};
+
+&usb3 {
+	compatible = "qcom,msm8953-dwc3", "qcom,dwc3";
+	power-domains = <&gcc USB30_GDSC>;
+	interrupt-names = "pwr_event", "qusb2_phy", "ss_phy_irq";
+	status = "okay";
+};
+
+&usb3_dwc3 {
+	usb-psy-name = "qcom-smbchg-usb";
+	dr_mode = "otg";
+	usb-role-switch;
+	role-switch-default-mode = "peripheral";
+
+	port {
+		usb3_dwc3_hs: endpoint {
+			remote-endpoint = <&typec_con_hs>;
+		};
+	};
+};
+
+&i2c_5 {
+	status = "okay";
+
+	typec@20 {
+		compatible = "ti,tusb422";
+		reg = <0x20>;
+		interrupts-extended = <&tlmm 28 IRQ_TYPE_LEVEL_LOW>;
+		pinctrl-0 = <&tusb422_int_default>;
+		pinctrl-names = "default";
+		vbus-supply = <&otg_vbus>;
+
+		connector {
+			compatible = "usb-c-connector";
+			label = "USB-C";
+			data-role = "dual";
+			power-role = "dual";
+			try-power-role = "sink";
+			/* PD is not needed; the TUSB422 drops CC on Rp changes during PD AMS */
+			pd-disable;
+			typec-power-opmode = "default";
+			source-pdos = <PDO_FIXED(5000, 1000, PDO_FIXED_DUAL_ROLE |
+						PDO_FIXED_USB_COMM | PDO_FIXED_DATA_SWAP)>;
+			sink-pdos = <PDO_FIXED(5000, 3000, PDO_FIXED_DUAL_ROLE |
+					      PDO_FIXED_USB_COMM | PDO_FIXED_DATA_SWAP)>;
+			op-sink-microwatt = <2500000>;
+
+			port {
+				typec_con_hs: endpoint {
+					remote-endpoint = <&usb3_dwc3_hs>;
+				};
+			};
+		};
+	};
+};
+
+/*
+ * APSS watchdog. Address/IRQs from the TB-8704F stock live FDT
+ * (qcom,wdt@b017000: bark SPI 3, bite SPI 4); register layout matches KPSS.
+ * Used as the fail-safe for unattended test boots.
+ */
+&soc {
+	apss_wdt: watchdog@b017000 {
+		compatible = "qcom,kpss-wdt";
+		reg = <0x0b017000 0x1000>;
+		interrupts = <GIC_SPI 3 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 4 IRQ_TYPE_EDGE_RISING>;
+		clocks = <&sleep_clk>;
+		timeout-sec = <30>;
+	};
+};
+
+/* GPIOs 0-3 and 135-138 are owned by TrustZone; any access aborts (t005). */
+/ {
+	/* camera DOVDD 1.8 V, external LDO enabled by GPIO130 (stock CAM_VIO) */
+	cam_vio: regulator-cam-vio {
+		compatible = "regulator-fixed";
+		regulator-name = "cam_vio";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		gpio = <&tlmm 130 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		pinctrl-0 = <&cam_vio_default>;
+		pinctrl-names = "default";
+	};
+};
+
+&tlmm {
+	gpio-reserved-ranges = <0 4>, <135 4>;
+
+	cam_vio_default: cam-vio-default-state {
+		pins = "gpio130";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	tusb422_int_default: tusb422-int-default-state {
+		pins = "gpio28";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	hall_default: hall-default-state {
+		pins = "gpio44", "gpio59";
+		function = "gpio";
+		drive-strength = <6>;
+		bias-pull-up;
+	};
+
+	sx9310_default: sx9310-default-state {
+		pins = "gpio48";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	spk_pa_l_default: spk-pa-l-default-state {
+		pins = "gpio134";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+		output-low;
+	};
+
+	spk_pa_r_default: spk-pa-r-default-state {
+		pins = "gpio6";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+		output-low;
+	};
+};
+
+&sdhc_2 {
+	vmmc-supply = <&pm8953_l11>;
+	vqmmc-supply = <&pm8953_l12>;
+	cd-gpios = <&tlmm 133 GPIO_ACTIVE_LOW>;
+
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&sdc2_clk_on &sdc2_cmd_on &sdc2_data_on &sdc2_cd_on>;
+	pinctrl-1 = <&sdc2_clk_off &sdc2_cmd_off &sdc2_data_off &sdc2_cd_off>;
+
+	status = "okay";
 };
 
 &sdhc_1 {
 	vmmc-supply = <&pm8953_l8>;
 	vqmmc-supply = <&pm8953_l5>;
+
+	status = "okay";
+};
+
+&pm8953_resin {
+	linux,code = <KEY_VOLUMEDOWN>;
+	status = "okay";
+};
+
+&i2c_3 {
+	status = "okay";
+
+	/* Goodix GT9xx, stock FDT goodix_ts@5d: IRQ GPIO65, reset GPIO64 */
+	touchscreen@5d {
+		compatible = "goodix,gt911";
+		reg = <0x5d>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <65 IRQ_TYPE_EDGE_FALLING>;
+		irq-gpios = <&tlmm 65 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&tlmm 64 GPIO_ACTIVE_HIGH>;
+		AVDD28-supply = <&ts_avdd>;
+		VDDIO-supply = <&pm8953_l6>;
+	};
+};
+
+&mdss {
+	status = "okay";
+};
+
+&mdss_dsi0 {
+	vdda-supply = <&pm8953_s3>;
+	vddio-supply = <&pm8953_l6>;
+	status = "okay";
+
+	/*
+	 * Innolux NT51021B (stock FDT qcom,mdss_dsi_innont51021b_1200p_video).
+	 * LAB/IBB (+-5.5 V) are left as enabled by LK; no PMI8950 LAB/IBB
+	 * driver is bound yet.
+	 */
+	panel@0 {
+		compatible = "lenovo,tb8704f-innolux-nt51021b";
+		reg = <0>;
+
+		vdd-supply = <&pm8953_l17>;
+		vddio-supply = <&pm8953_l6>;
+		enable-gpios = <&tlmm 61 GPIO_ACTIVE_HIGH>;
+		backlight-gpios = <&tlmm 46 GPIO_ACTIVE_HIGH>;
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&mdss_dsi0_out>;
+			};
+		};
+	};
+};
+
+&mdss_dsi0_out {
+	data-lanes = <0 1 2 3>;
+	remote-endpoint = <&panel_in>;
+};
+
+&mdss_dsi0_phy {
+	vcca-supply = <&pm8953_l3>;
+	status = "okay";
+};
+
+&pmi8950_fg {
+	monitored-battery = <&battery>;
+	/* keep Lenovo's JEITA thresholds (shared with Android) */
+	qcom,keep-temp-thresholds;
+	power-supplies = <&pmi8950_smbcharger>;
+};
+
+/* Wi-Fi/BT: Pronto v3 + iris (stock FDT qcom,wcnss-wlan: L5/L7/L9/L19) */
+&wcnss {
+	firmware-name = "qcom/msm8953/lenovo/tb8704f/wcnss.mdt";
+	vddpx-supply = <&pm8953_l5>;
+	status = "okay";
+};
+
+&wcnss_ctrl {
+	firmware-name = "qcom/msm8953/lenovo/tb8704f/WCNSS_qcom_wlan_nv.bin";
+};
+
+&wcnss_iris {
+	compatible = "qcom,wcn3680";
+
+	vddxo-supply = <&pm8953_l7>;
+	vddrfa-supply = <&pm8953_l19>;
+	vddpa-supply = <&pm8953_l9>;
+	vdddig-supply = <&pm8953_l5>;
+};
+
+/* locally administered BD address for bring-up (real one is managed by Android) */
+&wcnss_bt {
+	local-bd-address = [ 02 00 4f 70 b8 02 ];
+};
+
+/*
+ * CPU frequencies validated by Lenovo/Qualcomm for this part (stock FDT
+ * qcom,cpu-clock-8953 speed2-bin-v0-cl): both clusters share one PLL, the CCI
+ * runs at CPU/2.5. The generic table has 96 MHz steps that the stock OS
+ * never uses and CCI votes that do not match the shared PLL.
+ */
+&cpr_opp {
+	cpr_opp_14016: opp-14016 { opp-level = <14016>; };
+	cpr_opp_16896: opp-16896 { opp-level = <16896>; };
+};
+
+/ {
+	cpu_opp_tb8704f: opp-table-cpu-tb8704f {
+		compatible = "operating-points-v2-kryo-cpu";
+		nvmem-cells = <&cpu_speed_bin>;
+		opp-shared;
+
+		opp-652800 {
+			opp-hz = /bits/ 64 <652800000>;
+			opp-peak-kBps = <1611000>, <261100>;
+			opp-supported-hw = <0xffff>;
+			required-opps = <&cpr_opp_6528>;
+			clock-latency-ns = <1000000>;
+			opp-suspend;
+		};
+
+		opp-1036800 {
+			opp-hz = /bits/ 64 <1036800000>;
+			opp-peak-kBps = <3027000>, <414700>;
+			opp-supported-hw = <0xffff>;
+			required-opps = <&cpr_opp_10368>;
+			clock-latency-ns = <1000000>;
+		};
+
+		opp-1401600 {
+			opp-hz = /bits/ 64 <1401600000>;
+			opp-peak-kBps = <4443000>, <560600>;
+			opp-supported-hw = <0xffff>;
+			required-opps = <&cpr_opp_14016>;
+			clock-latency-ns = <1000000>;
+		};
+
+		opp-1689600 {
+			opp-hz = /bits/ 64 <1689600000>;
+			opp-peak-kBps = <5505000>, <675800>;
+			opp-supported-hw = <0xffff>;
+			required-opps = <&cpr_opp_16896>;
+			clock-latency-ns = <1000000>;
+		};
+
+		opp-1804800 {
+			opp-hz = /bits/ 64 <1804800000>;
+			opp-peak-kBps = <5859000>, <721900>;
+			opp-supported-hw = <0xffff>;
+			required-opps = <&cpr_opp_18048>;
+			clock-latency-ns = <1000000>;
+		};
+
+		opp-1958400 {
+			opp-hz = /bits/ 64 <1958400000>;
+			opp-peak-kBps = <6764454>, <783400>;
+			opp-supported-hw = <0xffff>;
+			required-opps = <&cpr_opp_19584>;
+			clock-latency-ns = <1000000>;
+		};
+
+		opp-2016000 {
+			opp-hz = /bits/ 64 <2016000000>;
+			opp-peak-kBps = <7104000>, <806400>;
+			opp-supported-hw = <0xffff>;
+			required-opps = <&cpr_opp_20160>;
+			clock-latency-ns = <1000000>;
+		};
+	};
+};
+
+&CPU0 {
+	operating-points-v2 = <&cpu_opp_tb8704f>;
+};
+
+&CPU1 {
+	operating-points-v2 = <&cpu_opp_tb8704f>;
+};
+
+&CPU2 {
+	operating-points-v2 = <&cpu_opp_tb8704f>;
+};
+
+&CPU3 {
+	operating-points-v2 = <&cpu_opp_tb8704f>;
+};
+
+&CPU4 {
+	operating-points-v2 = <&cpu_opp_tb8704f>;
+};
+
+&CPU5 {
+	operating-points-v2 = <&cpu_opp_tb8704f>;
+};
+
+&CPU6 {
+	operating-points-v2 = <&cpu_opp_tb8704f>;
+};
+
+&CPU7 {
+	operating-points-v2 = <&cpu_opp_tb8704f>;
+};
+
+/*
+ * All eight CPUs share one PLL and one cpufreq policy (cpu0), so only CPU0
+ * gets a cpufreq cooling device. Point the cluster-1 sensors at it;
+ * otherwise the hotter cluster 1 is never throttled (t063: 82.8 C, no cdev).
+ */
+&{/thermal-zones/cpu4-thermal/cooling-maps/map0} {
+	cooling-device = <&CPU0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+};
+
+&{/thermal-zones/cpu5-thermal/cooling-maps/map0} {
+	cooling-device = <&CPU0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+};
+
+&{/thermal-zones/cpu6-thermal/cooling-maps/map0} {
+	cooling-device = <&CPU0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+};
+
+&{/thermal-zones/cpu7-thermal/cooling-maps/map0} {
+	cooling-device = <&CPU0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+};
+
+
+/* Audio: ADSP (firmware adsp.mdt from the modem partition) + PM8953 WCD codec */
+&lpass {
+	firmware-name = "qcom/msm8953/lenovo/tb8704f/adsp.mdt";
+	status = "okay";
+};
+
+&zap_shader {
+	firmware-name = "qcom/msm8953/lenovo/tb8704f/a506_zap.mdt";
+};
+
+&wcd_codec {
+	vdd-cdc-io-supply = <&pm8953_l5>;
+	vdd-cdc-tx-rx-cx-supply = <&pm8953_s4>;
+	vdd-micbias-supply = <&pm8953_l13>;
+	qcom,micbias1-ext-cap;
+	status = "okay";
+};
+
+/* internal PM8953 codec (PDM); speakers via HPHL/HPHR -> AW87318 PAs */
+&sound_card {
+	aux-devs = <&speaker_amp_l>, <&speaker_amp_r>;
+	audio-routing =
+		"AMIC1", "MIC BIAS External1",
+		"AMIC2", "MIC BIAS External2",
+		"AMIC3", "MIC BIAS External1",
+		"MM_DL1", "MultiMedia1 Playback",
+		"MM_DL3", "MultiMedia3 Playback",
+		"MM_DL4", "MultiMedia4 Playback",
+		"MultiMedia2 Capture", "MM_UL2",
+		"Speaker Amp L IN", "HPH_L",
+		"Speaker Amp R IN", "HPH_R";
+
+	pinctrl-0 = <&cdc_pdm_lines_act &cdc_pdm_lines_2_act &cdc_pdm_comp_lines_act>;
+	pinctrl-1 = <&cdc_pdm_lines_sus &cdc_pdm_lines_2_sus &cdc_pdm_comp_lines_sus>;
+	pinctrl-names = "default", "sleep";
+	model = "lenovo-tb8704f";
+	status = "okay";
+};
+
+&i2c_8 {
+	status = "okay";
+
+	proximity@28 {
+		compatible = "semtech,sx9310";
+		reg = <0x28>;
+		interrupts-extended = <&tlmm 48 IRQ_TYPE_LEVEL_LOW>;
+		svdd-supply = <&pm8953_l6>;
+		pinctrl-0 = <&sx9310_default>;
+		pinctrl-names = "default";
+		#io-channel-cells = <1>;
+
+		/* stock tuning; the SAR electrode above the display is CS1 */
+		semtech,resolution = "fine";
+		semtech,startup-sensor = <0>;
+		semtech,proxraw-strength = <2>;
+		semtech,avg-pos-strength = <256>;
+	};
+};
+
+&pmi8950_haptics {
+	qcom,actuator-type = <HAP_TYPE_ERM>;
+	qcom,vmax-millivolt = <3000>;
+	qcom,wave-play-rate-us = <5263>;
+	qcom,wave-shape = <HAP_WAVE_SQUARE>;
+	qcom,brake-pattern = <0x3 0x3 0x0 0x0>;
 
 	status = "okay";
 };
