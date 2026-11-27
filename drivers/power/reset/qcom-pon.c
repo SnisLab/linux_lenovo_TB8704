@@ -44,6 +44,25 @@ static int pm8916_reboot_mode_write(struct reboot_mode_driver *reboot,
 	return ret;
 }
 
+/*
+ * Test aid: pre-set a reboot-mode magic at probe, so that any later reset
+ * (panic, watchdog bite, plain reboot) lands in that boot mode, e.g.
+ * qcom_pon.default_mode=2 (bootloader on pm8916-style PONs).
+ */
+static int default_mode = -1;
+module_param(default_mode, int, 0444);
+MODULE_PARM_DESC(default_mode, "reboot-mode magic written at probe (-1 = off)");
+
+static bool warm_reset;
+module_param(warm_reset, bool, 0444);
+MODULE_PARM_DESC(warm_reset, "configure PS_HOLD reset type to warm reset at probe (keeps IMEM)");
+
+#define PON_PS_HOLD_RST_CTL	0x5a
+#define PON_PS_HOLD_RST_CTL2	0x5b
+#define PON_RESET_EN		BIT(7)
+#define PON_POWER_OFF_MASK	0xf
+#define PON_WARM_RESET		0x1
+
 static int pm8916_pon_probe(struct platform_device *pdev)
 {
 	struct pm8916_pon *pon;
@@ -69,6 +88,21 @@ static int pm8916_pon_probe(struct platform_device *pdev)
 
 	reason_shift = (long)of_device_get_match_data(&pdev->dev);
 
+	if (warm_reset) {
+		unsigned int c1 = 0, c2 = 0;
+
+		regmap_update_bits(pon->regmap, pon->baseaddr + PON_PS_HOLD_RST_CTL2,
+				   PON_RESET_EN, 0);
+		udelay(500);
+		regmap_update_bits(pon->regmap, pon->baseaddr + PON_PS_HOLD_RST_CTL,
+				   PON_POWER_OFF_MASK, PON_WARM_RESET);
+		regmap_update_bits(pon->regmap, pon->baseaddr + PON_PS_HOLD_RST_CTL2,
+				   PON_RESET_EN, PON_RESET_EN);
+		regmap_read(pon->regmap, pon->baseaddr + PON_PS_HOLD_RST_CTL, &c1);
+		regmap_read(pon->regmap, pon->baseaddr + PON_PS_HOLD_RST_CTL2, &c2);
+		dev_info(&pdev->dev, "PS_HOLD reset type set to warm: CTL=0x%02x CTL2=0x%02x\n", c1, c2);
+	}
+
 	if (reason_shift != NO_REASON_SHIFT) {
 		pon->reboot_mode.dev = &pdev->dev;
 		pon->reason_shift = reason_shift;
@@ -77,6 +111,14 @@ static int pm8916_pon_probe(struct platform_device *pdev)
 		if (error) {
 			dev_err(&pdev->dev, "can't register reboot mode\n");
 			return error;
+		}
+		if (default_mode >= 0) {
+			unsigned int val = 0;
+
+			pm8916_reboot_mode_write(&pon->reboot_mode, default_mode);
+			regmap_read(pon->regmap, pon->baseaddr + PON_SOFT_RB_SPARE, &val);
+			dev_info(&pdev->dev, "default reboot mode %d preset, SOFT_RB_SPARE=0x%02x\n",
+				 default_mode, val);
 		}
 	}
 
