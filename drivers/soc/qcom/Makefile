@@ -42,3 +42,4 @@ qcom_ice-objs			+= ice.o
 obj-$(CONFIG_QCOM_INLINE_CRYPTO_ENGINE)	+= qcom_ice.o
 obj-$(CONFIG_QCOM_PBS) +=	qcom-pbs.o
 obj-$(CONFIG_QCOM_PMIC_SEC_WRITE)	+= pmic-sec-write.o
+obj-$(CONFIG_QCOM_SNS_REG)	+= qcom_sns_reg.o
