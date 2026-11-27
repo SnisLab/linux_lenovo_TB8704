@@ -34,6 +34,13 @@ properties:
     minimum: 1
     maximum: 7
 
+  awinic,enable-delay-ms:
+    description:
+      Time to wait after the amplifier input became active before enabling the
+      amplifier. Reduces the turn-on pop when the input stage needs to settle.
+    default: 0
+    maximum: 1000
+
   sound-name-prefix: true
 
 required:
