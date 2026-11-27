@@ -1193,7 +1193,9 @@ static int qcom_fg_probe(struct platform_device *pdev)
 	}
 
 	/* Set default temperature thresholds */
-	if (chip->ops->set_temp_threshold) {
+	/* boards may keep the JEITA thresholds programmed by the vendor OS */
+	if (chip->ops->set_temp_threshold &&
+	    !of_property_read_bool(pdev->dev.of_node, "qcom,keep-temp-thresholds")) {
 		ret = chip->ops->set_temp_threshold(chip,
 						POWER_SUPPLY_PROP_TEMP_MIN,
 						BATT_TEMP_JEITA_COLD);
