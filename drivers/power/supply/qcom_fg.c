@@ -873,7 +873,12 @@ static void qcom_fg_external_power_changed(struct power_supply *psy)
 	struct qcom_fg_chip *chip = power_supply_get_drvdata(psy);
 
 	dev_dbg(chip->dev, "External power changed\n");
-	power_supply_changed(chip->batt_psy);
+	/*
+	 * May run from power_supply_changed_work before
+	 * devm_power_supply_register() has returned, i.e. while
+	 * chip->batt_psy is still NULL. Use the psy we were called for.
+	 */
+	power_supply_changed(psy);
 }
 
 static const struct power_supply_desc batt_psy_desc = {
