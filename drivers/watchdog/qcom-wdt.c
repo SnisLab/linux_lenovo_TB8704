@@ -187,6 +187,11 @@ static const struct qcom_wdt_match_data match_data_kpss = {
 	.max_tick_count = 0xFFFFFU,
 };
 
+static bool start_at_boot;
+module_param(start_at_boot, bool, 0444);
+MODULE_PARM_DESC(start_at_boot,
+		 "Start the watchdog at probe; the core pings it until userspace takes over (bounded by watchdog.open_timeout)");
+
 static int qcom_wdt_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -284,9 +289,11 @@ static int qcom_wdt_probe(struct platform_device *pdev)
 	 * might use different ones and set running bit
 	 * to inform the WDT subsystem to ping the WDT
 	 */
-	if (qcom_wdt_is_running(&wdt->wdd)) {
+	if (qcom_wdt_is_running(&wdt->wdd) || start_at_boot) {
 		qcom_wdt_start(&wdt->wdd);
 		set_bit(WDOG_HW_RUNNING, &wdt->wdd.status);
+		dev_info(dev, "watchdog armed at probe, timeout=%us pretimeout=%us\n",
+			 wdt->wdd.timeout, wdt->wdd.pretimeout);
 	}
 
 	ret = devm_watchdog_register_device(dev, &wdt->wdd);
