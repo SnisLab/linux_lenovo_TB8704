@@ -188,7 +188,12 @@ static void cpr_configure_mem_acc(struct cpr_drv *drv, u32 pstate)
 			mb();
 		}
 	} else {
-		u32 val = pstate < 10368;
+		/*
+		 * Stock MSM8953 (TB-8704F FDT, qcom,mem-acc-voltage + corner-acc-map):
+		 * CPR corners 1 and 2 (652.8 and 1036.8 MHz) use the memory
+		 * accelerator setting 1, corners >= 1401.6 MHz use 0.
+		 */
+		u32 val = pstate <= 10368;
 		writel_relaxed(val, drv->acc);
 		writel_relaxed(val, drv->acc + 4);
 		mb();
