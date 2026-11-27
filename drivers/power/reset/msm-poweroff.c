@@ -15,6 +15,11 @@
 
 static void __iomem *msm_ps_hold;
 
+/* >129 makes PS_HOLD win over PSCI SYSTEM_RESET (keeps PMIC warm-reset config) */
+static int restart_priority = 128;
+module_param(restart_priority, int, 0444);
+MODULE_PARM_DESC(restart_priority, "restart handler priority (PSCI uses 129)");
+
 static int do_msm_poweroff(struct sys_off_data *data)
 {
 	writel(0, msm_ps_hold);
@@ -30,7 +35,8 @@ static int msm_restart_probe(struct platform_device *pdev)
 		return PTR_ERR(msm_ps_hold);
 
 	devm_register_sys_off_handler(&pdev->dev, SYS_OFF_MODE_RESTART,
-				      128, do_msm_poweroff, NULL);
+				      restart_priority, do_msm_poweroff, NULL);
+	dev_info(&pdev->dev, "PS_HOLD restart handler, priority %d\n", restart_priority);
 
 	devm_register_sys_off_handler(&pdev->dev, SYS_OFF_MODE_POWER_OFF,
 				      SYS_OFF_PRIO_DEFAULT, do_msm_poweroff,
