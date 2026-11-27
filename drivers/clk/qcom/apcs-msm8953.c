@@ -149,11 +149,20 @@ static int apcs_register_pll(struct device *dev, int id, struct clk_hw **hws)
 enum apcs_mux_parents {
 	APCS_PLL,
 	GCC_PLL0,
+	XO_SRC,
 };
 
+/*
+ * XO must be a known parent: some bootloaders (Lenovo TB-8704F) leave the
+ * second cluster muxed to XO. Without it the mux reads as an unknown source,
+ * get_parent falls back to index 0 (APCS PLL), the framework believes the
+ * cluster already runs from the PLL and never switches it: CPUs 4-7 stay at
+ * 19.2 MHz.
+ */
 static const u32 apcs_mux_parent_map[] = {
 	[APCS_PLL] = 5,
 	[GCC_PLL0] = 4,
+	[XO_SRC] = 0,
 	/* [GCC_PLL2_EARLY_DIV] = 6
 	 * [APCS_PLL_POSTDIV] = 3
 	 * [GCC_PLL2] = 2,
@@ -281,6 +290,7 @@ static int apcs_register_mux_div(struct device *dev, int id, struct clk_hw **hws
 
 	pdata[APCS_PLL].hw = hws[pll_id];
 	pdata[GCC_PLL0].fw_name = "gpll0";
+	pdata[XO_SRC].fw_name = "osc";
 
 	hws[id] = &md->clkr.hw;
 
@@ -425,6 +435,32 @@ static int apcs_msm8953_probe(struct platform_device *pdev)
 	ret = devm_of_clk_add_hw_provider(dev, of_clk_hw_onecell_get, data);
 	if (ret)
 		return ret;
+
+	/*
+	 * LK on some boards (Lenovo TB-8704F) leaves the second cluster on XO.
+	 * Move it to the APCS PLL now, before its CPUs are brought online, so
+	 * that it does not depend on cpufreq ever touching that policy.
+	 */
+	for (i = 0; i < ARRAY_SIZE(clks) - 1; i++) {
+		struct clk_hw *src = data->hws[clks[i] == APCS_CPU0_CLK ?
+					       APCS_CPU0_CLK_SRC : APCS_CPU4_CLK_SRC];
+		struct clk_hw *parent;
+
+		if (!src)
+			continue;
+		parent = clk_hw_get_parent(src);
+		dev_info(dev, "%s: parent %s rate %lu\n", clk_hw_get_name(src),
+			 parent ? clk_hw_get_name(parent) : "none",
+			 clk_hw_get_rate(src));
+		if (parent && !strcmp(clk_hw_get_name(parent), "xo")) {
+			ret = clk_set_rate(src->clk, 748800000);
+			parent = clk_hw_get_parent(src);
+			dev_info(dev, "%s: moved off XO (%d): parent %s rate %lu\n",
+				 clk_hw_get_name(src), ret,
+				 parent ? clk_hw_get_name(parent) : "none",
+				 clk_hw_get_rate(src));
+		}
+	}
 
 	return apcs_msm8953_icc_init(dev, data->hws[APCS_CCI_CLK]);
 }
