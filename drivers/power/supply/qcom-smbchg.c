@@ -1506,6 +1506,22 @@ static int smbchg_init(struct smbchg_chip *chip)
 	}
 
 	/*
+	 * With an external Type-C port controller the USB ID pin is not
+	 * driven, so let the OTG boost follow the command bit only (the
+	 * default control also requires a grounded ID pin).
+	 */
+	if (chip->otg_cmd_ctrl) {
+		ret = qcom_pmic_sec_masked_write(chip->regmap,
+					chip->base + SMBCHG_OTG_OTG_CFG,
+					OTG_EN_CTRL_MASK, OTG_EN_CTRL_CMD);
+		if (ret) {
+			dev_err(chip->dev, "Failed to set OTG enable control: %pe\n",
+				ERR_PTR(ret));
+			return ret;
+		}
+	}
+
+	/*
 	 * Call the USB source detect handler once to set USB current limit
 	 * and enable the charge path if USB is present.
 	 */
@@ -1595,6 +1611,8 @@ static int smbchg_probe(struct platform_device *pdev)
 	}
 
 	chip->smbchg_lite = of_property_read_bool(chip->dev->of_node, "smbchg-lite");
+	chip->otg_cmd_ctrl = of_property_read_bool(chip->dev->of_node,
+						   "qcom,otg-command-control");
 
 	/* Initialize extcon */
 	chip->edev = devm_extcon_dev_allocate(chip->dev, smbchg_extcon_cable);
@@ -1658,6 +1676,27 @@ static void smbchg_remove(struct platform_device *pdev)
 	smbchg_charging_enable(chip, false);
 }
 
+static void smbchg_shutdown(struct platform_device *pdev)
+{
+	struct smbchg_chip *chip = platform_get_drvdata(pdev);
+
+	if (!chip)
+		return;
+
+	/*
+	 * Leave the OTG boost off and its enable control at the hardware
+	 * default: the setting survives power-off, and the vendor bootloader
+	 * hangs in its charger mode with the command-only control (TB-8704F,
+	 * t126/t127).
+	 */
+	regmap_update_bits(chip->regmap, chip->base + SMBCHG_BAT_IF_CMD_CHG,
+			   OTG_EN_BIT, 0);
+	if (chip->otg_cmd_ctrl)
+		qcom_pmic_sec_masked_write(chip->regmap,
+					   chip->base + SMBCHG_OTG_OTG_CFG,
+					   OTG_EN_CTRL_MASK, OTG_EN_CTRL_DEFAULT);
+}
+
 static const struct of_device_id smbchg_id_table[] = {
 	{ .compatible = "qcom,pmi8994-smbchg", .data = &smbchg_pmi8994_data },
 	{ .compatible = "qcom,pmi8996-smbchg", .data = &smbchg_pmi8996_data },
@@ -1668,6 +1707,7 @@ MODULE_DEVICE_TABLE(of, smbchg_id_table);
 static struct platform_driver smbchg_driver = {
 	.probe = smbchg_probe,
 	.remove = smbchg_remove,
+	.shutdown = smbchg_shutdown,
 	.driver = {
 		.name = "qcom-smbchg",
 		.of_match_table = smbchg_id_table,

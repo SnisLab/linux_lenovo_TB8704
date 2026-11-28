@@ -21,6 +21,9 @@
 /* OTG */
 #define SMBCHG_OTG_RT_STS			0x110
 #define SMBCHG_OTG_OTG_CFG			0x1f1
+#define   OTG_EN_CTRL_MASK			GENMASK(3, 2)
+#define   OTG_EN_CTRL_CMD			0x00
+#define   OTG_EN_CTRL_DEFAULT			0x0c
 #define SMBCHG_OTG_TRIM6			0x1f6
 #define SMBCHG_OTG_LOW_PWR_OPTIONS		0x1ff
 
@@ -253,6 +256,7 @@ struct smbchg_chip {
 	const struct smbchg_data *data;
 
 	bool smbchg_lite;
+	bool otg_cmd_ctrl;
 };
 
 struct smbchg_irq {
