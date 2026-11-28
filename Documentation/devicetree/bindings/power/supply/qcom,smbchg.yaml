@@ -30,6 +30,13 @@ properties:
       properties must be set.
       See Documentation/devicetree/bindings/power/supply/battery.yaml
 
+  qcom,otg-command-control:
+    type: boolean
+    description:
+      Enable the OTG boost from the command register only, without requiring
+      a grounded USB ID pin. Used when an external Type-C port controller
+      decides about the source role.
+
   interrupts:
     items:
       - description: Charger error
