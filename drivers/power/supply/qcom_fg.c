@@ -1145,6 +1145,39 @@ static int qcom_fg_probe(struct platform_device *pdev)
 		return ret;
 	}
 
+	/* Initialize SRAM if available */
+	if (chip->sram_regs) {
+		irq = of_irq_get_byname(pdev->dev.of_node, "mem-avail");
+		if (irq < 0) {
+			dev_err(&pdev->dev, "Failed to get irq mem-avail byname: %d\n",
+				irq);
+			return irq;
+		}
+
+		init_completion(&chip->sram_access_granted);
+		init_completion(&chip->sram_access_revoked);
+
+		spin_lock_init(&chip->sram_request_lock);
+		spin_lock_init(&chip->sram_rw_lock);
+		chip->sram_requests = 0;
+		chip->sram_wq = create_singlethread_workqueue("qcom_fg");
+		INIT_DELAYED_WORK(&chip->sram_release_access_work,
+			qcom_fg_sram_release_access_worker);
+
+		ret = devm_request_threaded_irq(chip->dev, irq, NULL,
+						qcom_fg_handle_mem_avail,
+						IRQF_ONESHOT, "mem-avail", chip);
+		if (ret < 0) {
+			dev_err(&pdev->dev, "Failed to request mem-avail IRQ: %d\n", ret);
+			return ret;
+		}
+
+	}
+
+	/*
+	 * Register the battery only now: a property read (e.g. from an early
+	 * power_supply_changed() uevent) needs the SRAM locks and completions.
+	 */
 	supply_config.drv_data = chip;
 	supply_config.of_node = pdev->dev.of_node;
 
@@ -1161,35 +1194,6 @@ static int qcom_fg_probe(struct platform_device *pdev)
 	if (ret) {
 		dev_err(&pdev->dev, "Failed to get battery info: %d\n", ret);
 		return ret;
-	}
-
-	/* Initialize SRAM if available */
-	if (chip->sram_regs) {
-		irq = of_irq_get_byname(pdev->dev.of_node, "mem-avail");
-		if (irq < 0) {
-			dev_err(&pdev->dev, "Failed to get irq mem-avail byname: %d\n",
-				irq);
-			return irq;
-		}
-
-		init_completion(&chip->sram_access_granted);
-		init_completion(&chip->sram_access_revoked);
-
-		chip->sram_wq = create_singlethread_workqueue("qcom_fg");
-		INIT_DELAYED_WORK(&chip->sram_release_access_work,
-			qcom_fg_sram_release_access_worker);
-
-		ret = devm_request_threaded_irq(chip->dev, irq, NULL,
-						qcom_fg_handle_mem_avail,
-						IRQF_ONESHOT, "mem-avail", chip);
-		if (ret < 0) {
-			dev_err(&pdev->dev, "Failed to request mem-avail IRQ: %d\n", ret);
-			return ret;
-		}
-
-		spin_lock_init(&chip->sram_request_lock);
-		spin_lock_init(&chip->sram_rw_lock);
-		chip->sram_requests = 0;
 	}
 
 	/* Set default temperature thresholds */
