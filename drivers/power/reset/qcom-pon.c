@@ -62,6 +62,37 @@ MODULE_PARM_DESC(warm_reset, "configure PS_HOLD reset type to warm reset at prob
 #define PON_RESET_EN		BIT(7)
 #define PON_POWER_OFF_MASK	0xf
 #define PON_WARM_RESET		0x1
+#define PON_SHUTDOWN		0x4
+#define PON_HARD_RESET		0x7
+
+/* PS_HOLD reset type: what the PMIC does when PS_HOLD drops */
+static void pm8916_pon_set_ps_hold_type(struct pm8916_pon *pon, unsigned int type)
+{
+	regmap_update_bits(pon->regmap, pon->baseaddr + PON_PS_HOLD_RST_CTL2,
+			   PON_RESET_EN, 0);
+	udelay(500);
+	regmap_update_bits(pon->regmap, pon->baseaddr + PON_PS_HOLD_RST_CTL,
+			   PON_POWER_OFF_MASK, type);
+	regmap_update_bits(pon->regmap, pon->baseaddr + PON_PS_HOLD_RST_CTL2,
+			   PON_RESET_EN, PON_RESET_EN);
+}
+
+/*
+ * The bootloader (or an earlier boot) may have left PS_HOLD configured for a
+ * (warm) reset, in which case "poweroff" just restarts the device. Program the
+ * intended action before the PS_HOLD based power-off/restart handlers run.
+ */
+static int pm8916_pon_sys_off_prepare(struct sys_off_data *data)
+{
+	struct pm8916_pon *pon = data->cb_data;
+
+	if (data->mode == SYS_OFF_MODE_POWER_OFF_PREPARE)
+		pm8916_pon_set_ps_hold_type(pon, PON_SHUTDOWN);
+	else
+		pm8916_pon_set_ps_hold_type(pon, warm_reset ? PON_WARM_RESET : PON_HARD_RESET);
+
+	return NOTIFY_DONE;
+}
 
 static int pm8916_pon_probe(struct platform_device *pdev)
 {
@@ -88,16 +119,21 @@ static int pm8916_pon_probe(struct platform_device *pdev)
 
 	reason_shift = (long)of_device_get_match_data(&pdev->dev);
 
+	error = devm_register_sys_off_handler(&pdev->dev, SYS_OFF_MODE_POWER_OFF_PREPARE,
+					      SYS_OFF_PRIO_DEFAULT,
+					      pm8916_pon_sys_off_prepare, pon);
+	if (error)
+		return error;
+	error = devm_register_sys_off_handler(&pdev->dev, SYS_OFF_MODE_RESTART_PREPARE,
+					      SYS_OFF_PRIO_DEFAULT,
+					      pm8916_pon_sys_off_prepare, pon);
+	if (error)
+		return error;
+
 	if (warm_reset) {
 		unsigned int c1 = 0, c2 = 0;
 
-		regmap_update_bits(pon->regmap, pon->baseaddr + PON_PS_HOLD_RST_CTL2,
-				   PON_RESET_EN, 0);
-		udelay(500);
-		regmap_update_bits(pon->regmap, pon->baseaddr + PON_PS_HOLD_RST_CTL,
-				   PON_POWER_OFF_MASK, PON_WARM_RESET);
-		regmap_update_bits(pon->regmap, pon->baseaddr + PON_PS_HOLD_RST_CTL2,
-				   PON_RESET_EN, PON_RESET_EN);
+		pm8916_pon_set_ps_hold_type(pon, PON_WARM_RESET);
 		regmap_read(pon->regmap, pon->baseaddr + PON_PS_HOLD_RST_CTL, &c1);
 		regmap_read(pon->regmap, pon->baseaddr + PON_PS_HOLD_RST_CTL2, &c2);
 		dev_info(&pdev->dev, "PS_HOLD reset type set to warm: CTL=0x%02x CTL2=0x%02x\n", c1, c2);
