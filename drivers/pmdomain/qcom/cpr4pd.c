@@ -356,7 +356,7 @@ static int cpr_init_domain(struct cpr_drv *drv, unsigned int index)
 	const struct cpr_pd_info *info = drv->info->pds[index];
 	struct device *dev = drv->dev;
 	struct nvmem_device *nvmem;
-	u8 speed_bin, fusing_rev;
+	u32 speed_bin, fusing_rev, rev_word;
 	struct cpr_pd_data *data;
 	struct cpr_pd *cpd;
 	int ret, i;
@@ -387,7 +387,11 @@ static int cpr_init_domain(struct cpr_drv *drv, unsigned int index)
 	if (ret)
 		return ret;
 
-	ret = nvmem_cell_read_u8(dev, "speed_bin", &speed_bin);
+	/*
+	 * The qfprom provider reads whole words, so a bitfield cell may come
+	 * back wider than one byte: use the variable length reader.
+	 */
+	ret = nvmem_cell_read_variable_le_u32(dev, "speed_bin", &speed_bin);
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to read speed bin\n");
 
@@ -395,12 +399,15 @@ static int cpr_init_domain(struct cpr_drv *drv, unsigned int index)
 	if (IS_ERR(nvmem))
 		return dev_err_probe(dev, ret, "failed to get nvmem device\n");
 
-	ret = nvmem_device_read(nvmem, CPR_FUSE_REVISION_BYTE_OFFSET,
-				sizeof(fusing_rev), &fusing_rev);
-	if (ret < sizeof(fusing_rev))
+	/* word aligned access, the provider may not support byte reads */
+	ret = nvmem_device_read(nvmem, ALIGN_DOWN(CPR_FUSE_REVISION_BYTE_OFFSET, 4),
+				sizeof(rev_word), &rev_word);
+	if (ret < sizeof(rev_word))
 		return dev_err_probe(dev, ret < 0 ? ret : -ENODATA,
 				     "failed to read fusing revision\n");
 
+	rev_word = le32_to_cpu((__force __le32)rev_word);
+	fusing_rev = (rev_word >> (8 * (CPR_FUSE_REVISION_BYTE_OFFSET % 4))) & 0xff;
 	fusing_rev = FIELD_GET(CPR_FUSE_REVISION_FMASK, fusing_rev);
 	if (!index)
 		dev_info(dev, "speed_bin=%d fusing_revision=%d\n",
