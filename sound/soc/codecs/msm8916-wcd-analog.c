@@ -218,6 +218,7 @@
 #define CDC_A_RX_HPH_BIAS_LDO_OCP	(0xf195)
 #define CDC_A_RX_HPH_BIAS_CNP		(0xf196)
 #define CDC_A_RX_HPH_CNP_EN		(0xf197)
+#define RX_HPH_CNP_EN_IDLE_CLAMP		BIT(3)
 #define CDC_A_RX_HPH_L_PA_DAC_CTL	(0xf19B)
 #define RX_HPA_L_PA_DAC_CTL_DATA_RESET_MASK	BIT(1)
 #define RX_HPA_L_PA_DAC_CTL_DATA_RESET_RESET	BIT(1)
@@ -736,6 +737,9 @@ static int pm8916_wcd_analog_enable_hph_pa(struct snd_soc_dapm_widget *w,
 
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
+		/* release the idle clamp of the HPH outputs */
+		snd_soc_component_update_bits(component, CDC_A_RX_HPH_CNP_EN,
+				RX_HPH_CNP_EN_IDLE_CLAMP, 0);
 		if (wcd->pmic_rev == 0 && wcd->codec_version >= 3) {
 			snd_soc_component_update_bits(component,
 					CDC_A_RX_HPH_BIAS_CNP, 0xF0, 0x20);
@@ -758,8 +762,18 @@ static int pm8916_wcd_analog_enable_hph_pa(struct snd_soc_dapm_widget *w,
 	case SND_SOC_DAPM_POST_PMD:
 		other_bit = BIT((w->shift == 4) ? 5 : 4);
 		/* If both HPH PAs are shutting down wait after both are down */
-		if (!(snd_soc_component_read(component, w->reg) & other_bit))
+		if (!(snd_soc_component_read(component, w->reg) & other_bit)) {
 			msleep(20);
+			/*
+			 * Once both PAs are off, clamp the HPH outputs. Without
+			 * this the outputs float after the first playback and
+			 * pick up audible hiss and system noise (PM8953).
+			 */
+			snd_soc_component_update_bits(component,
+					CDC_A_RX_HPH_CNP_EN,
+					RX_HPH_CNP_EN_IDLE_CLAMP,
+					RX_HPH_CNP_EN_IDLE_CLAMP);
+		}
 
 		break;
 	}
