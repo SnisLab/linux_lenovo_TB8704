@@ -27,6 +27,14 @@ config TYPEC_RT1711H
 	  Type-C Port Controller Manager to provide USB PD and USB
 	  Type-C functionalities.
 
+config TYPEC_TUSB422
+	tristate "TI TUSB422 Type-C chip driver"
+	depends on REGULATOR
+	help
+	  TI TUSB422 USB Type-C port controller driver that works with
+	  Type-C Port Controller Manager to provide USB PD and USB
+	  Type-C functionalities. VBUS is switched through a regulator.
+
 config TYPEC_MT6360
 	tristate "Mediatek MT6360 Type-C driver"
 	depends on MFD_MT6360
