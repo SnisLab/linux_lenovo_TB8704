@@ -763,7 +763,14 @@
 		"MM_DL4", "MultiMedia4 Playback",
 		"MultiMedia2 Capture", "MM_UL2",
 		"Speaker Amp L IN", "HPH_L",
-		"Speaker Amp R IN", "HPH_R";
+		"Speaker Amp R IN", "HPH_R",
+		"Speaker", "Speaker Amp L OUT",
+		"Speaker", "Speaker Amp R OUT",
+		"Headphone Jack", "HPH_L",
+		"Headphone Jack", "HPH_R";
+	/* speakers and headphones share HPHL/HPHR: switch them separately */
+	widgets = "Speaker", "Speaker";
+	pin-switches = "Speaker";
 
 	pinctrl-0 = <&cdc_pdm_lines_act &cdc_pdm_lines_2_act &cdc_pdm_comp_lines_act>;
 	pinctrl-1 = <&cdc_pdm_lines_sus &cdc_pdm_lines_2_sus &cdc_pdm_comp_lines_sus>;
