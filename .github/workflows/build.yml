@@ -1,0 +1,84 @@
+name: build
+
+# Builds release + test kernels of a ref with the tooling from SnisLab/tb8704f-build.
+# For tags tb8704f-v* a GitHub release with the release-variant files is created/updated.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch or tag to build'
+        default: 'tb8704f/6.12.y'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: ghcr.io/snislab/tb8704f-build:24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [release, test]
+    env:
+      KREF: ${{ github.event.inputs.ref || 'tb8704f/6.12.y' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.KREF }}
+          path: linux
+          fetch-depth: 1
+      - uses: actions/checkout@v4
+        with:
+          repository: SnisLab/tb8704f-build
+          path: build
+      - name: Prepare initramfs binaries (test variant)
+        if: matrix.variant == 'test'
+        working-directory: build
+        env:
+          TB_NO_DOCKER: '1'
+          TB_SRC: ${{ github.workspace }}/linux
+        run: scripts/prepare-initramfs.sh
+      - name: Build ${{ matrix.variant }}
+        working-directory: build
+        env:
+          TB_NO_DOCKER: '1'
+          TB_SRC: ${{ github.workspace }}/linux
+          VARIANT: ${{ matrix.variant }}
+          NO_OVERLAY: '1'
+          TB_OUT: ${{ github.workspace }}/out/kbuild-${{ matrix.variant }}
+        run: ./build.sh ci-${{ matrix.variant }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tb8704f-${{ matrix.variant }}
+          path: |
+            build/images/ci-${{ matrix.variant }}/Image.gz-dtb
+            build/images/ci-${{ matrix.variant }}/*.dtb
+            build/images/ci-${{ matrix.variant }}/config
+            build/images/ci-${{ matrix.variant }}/SHA256SUMS
+
+  release:
+    needs: build
+    if: startsWith(github.event.inputs.ref, 'tb8704f-v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tb8704f-release
+          path: rel
+      - name: Create or update the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.ref }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          find rel -type f
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber $(find rel -type f)
+          else
+            gh release create "$TAG" --verify-tag --title "$TAG" \
+              --notes "Release-variant build (root=/dev/mmcblk1p1, no initramfs). Built with SnisLab/tb8704f-build." \
+              $(find rel -type f)
+          fi

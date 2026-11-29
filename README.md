@@ -12,6 +12,7 @@ All results below were verified on a real device (temporary `fastboot boot`, not
 | `tb8704f/6.12.y` | **Current branch.** Linux 6.12 LTS (now 6.12.119) + msm8953-mainline + TB-8704F patches. Rebased onto each new 6.12.y stable release after testing. |
 | `tb8704f-v6.12.119-1` | Tested state on 6.12.119 (2026-11-29). |
 | `tb8704f-v6.12.0-1` | Tested state on 6.12.0 (2026-11-28), superseded. |
+| `msm8953-base/6.12.119` | msm8953-mainline patches on 6.12.119 (base of the TB-8704F patch series). |
 | `base/msm8953-6.12-19eb0cc4` | Original bring-up base (msm8953-mainline 6.12 snapshot + first TB-8704F scaffold). |
 | `main` | This documentation. |
 
@@ -58,6 +59,14 @@ Device tree `arch/arm64/boot/dts/qcom/apq8053-lenovo-tb8704f.dts`, plus:
 - `power/reset`: qcom-pon PS_HOLD type before power off / restart
 - QRTR bus + Qualcomm Sensor Manager (IIO) + in-kernel sensors registry (backports of posted series)
 - fail-safe test infrastructure (only active with kernel command line options)
+
+## Automation
+
+- `stable-check` (weekly): when a new 6.12.y stable release appears, our patches are rebased onto it
+  (branch `update/6.12.N`), compile-tested, and an issue reports the result. `tb8704f/6.12.y` itself is
+  only updated after a test on the device.
+- `build` (manual): builds a branch or tag; for `tb8704f-v*` tags it attaches the kernel
+  (`Image.gz-dtb`), device tree and config to a GitHub release.
 
 ## Building
 
