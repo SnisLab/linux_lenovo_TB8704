@@ -1,29 +1,88 @@
-# Lenovo TB-8704 Mainline Linux
+# Lenovo Tab 4 8 Plus (TB-8704F) – Mainline Linux
 
-Mainline Linux bring-up repository for the Lenovo Tab 4 8 Plus TB-8704 family, with the TB-8704F as the primary target.
+Mainline Linux for the Lenovo Tab 4 8 Plus **TB-8704F** (Qualcomm MSM8953 / APQ8053, Adreno 506),
+based on the [msm8953-mainline](https://github.com/msm8953-mainline/linux) tree.
 
-## Goals
+All results below were verified on a real device (temporary `fastboot boot`, nothing flashed).
 
-1. Bring up the TB-8704F on a modern Linux kernel, targeting the Linux 6.12 LTS family for the long-lived baseline.
-2. Reuse upstream MSM8953 support wherever possible instead of carrying device-specific hacks.
-3. Enable hardware incrementally: boot/logging, storage, USB, display, touch, GPU, Wi-Fi, Bluetooth, audio, battery/charging, suspend and other peripherals.
-4. Use postmarketOS or another minimal Linux userspace during hardware enablement.
-5. Keep the resulting hardware description useful for later Android-on-modern-kernel experiments.
+## Branches and tags
 
-## Bring-up policy
+| Ref | Content |
+|---|---|
+| `tb8704f/6.12.y` | **Current branch.** Linux 6.12 LTS (now 6.12.119) + msm8953-mainline + TB-8704F patches. Rebased onto each new 6.12.y stable release after testing. |
+| `tb8704f-v6.12.119-1` | Tested state on 6.12.119 (2026-11-29). |
+| `tb8704f-v6.12.0-1` | Tested state on 6.12.0 (2026-11-28), superseded. |
+| `base/msm8953-6.12-19eb0cc4` | Original bring-up base (msm8953-mainline 6.12 snapshot + first TB-8704F scaffold). |
+| `main` | This documentation. |
 
-- Start from verified upstream/MSM8953-mainline work.
-- Port TB-8704F hardware through a dedicated device tree.
-- Do not claim a subsystem works until it has been tested on-device.
-- Keep one functional area per commit where practical.
-- Record boot logs and regressions alongside changes.
+Tags never move; the `tb8704f/6.12.y` branch is rewritten on every stable update, so always use a tag
+for reproducible builds. The 6.12.119 base is imported as a single snapshot commit (no older history).
 
-## Status
+## Hardware status (6.12.119)
 
-Initial project setup. No mainline kernel sources or device-tree patches have been imported yet.
+| Area | Status | Notes |
+|---|---|---|
+| CPU | ✔ | 8 cores up to 2016 MHz, CPR4 voltage scaling, thermal throttling |
+| RAM | ✔ | 3.6 GB; the stock `other_ext` region (0x83300000–0x86afffff) must stay reserved |
+| eMMC / microSD | ✔ | HS400 eMMC, sdhc_2 microSD |
+| Display | ✔ | Innolux NT51021B DSI panel (new driver), backlight via DCS |
+| Touch | ✔ | Goodix GT911 |
+| Buttons | ✔ | Power, volume up/down |
+| GPU | ✔ | Mesa freedreno (FD506), GLES 3.1 |
+| Battery / charging | ✔ | qcom_fg + smbcharger, SDP/DCP, AICL |
+| Wi-Fi | ✔ | wcn36xx, WPA2, power save |
+| Bluetooth | ✔ | incl. A2DP (BlueZ + bluez-alsa) |
+| Audio | ✔ | speakers (2× AW87318), headphone jack with detection, microphone; UCM profile |
+| Vibration | ✔ | PMI8950 haptics |
+| Sensors | ✔ | accelerometer and light/proximity via the ADSP sensor hub (QMI SMGR), hall sensor (cover), SAR SX9310 |
+| USB | ✔ | gadget; USB-C OTG host via TI TUSB422 (new TCPCI driver); USB PD disabled |
+| Cameras | ✔ (raw) | rear IMX219 + front OV5695 via CAMSS RDI (raw Bayer), DW9718S focus motor |
+| Suspend | ✔ | s2idle, wake by RTC and power key |
+| Power off / reboot | ✔ | PMIC PS_HOLD handling fixed |
+| Fingerprint | ✘ | Goodix sensor is owned by a TrustZone app; not usable on mainline |
+| Headset microphone | ? | not tested (no headset) |
+
+## Patches on top of msm8953-mainline
+
+Device tree `arch/arm64/boot/dts/qcom/apq8053-lenovo-tb8704f.dts`, plus:
+
+- `drm/panel`: Innolux NT51021B panel driver and binding
+- `usb/typec`: TI TUSB422 TCPCI driver and binding
+- `power/supply`: qcom-smbchg (SDP default, command-only OTG enable, OTG reset on shutdown),
+  qcom_fg fixes (NULL deref, keep JEITA thresholds, register after SRAM setup)
+- `ASoC`: msm8916-wcd-analog HPH PA sequence and idle clamp (fixes headphone noise),
+  aw8738 enable delay
+- `pmdomain`: cpr4pd mem-acc corner and word-aligned fuse reads (needed since 6.12.11x)
+- `clk`: apcs-msm8953 XO parent
+- `media`: DW9718S support (backport), camss power-domain fix
+- `power/reset`: qcom-pon PS_HOLD type before power off / restart
+- QRTR bus + Qualcomm Sensor Manager (IIO) + in-kernel sensors registry (backports of posted series)
+- fail-safe test infrastructure (only active with kernel command line options)
+
+## Building
+
+Build environment, kernel config, root file system and the test tools live in
+[`SnisLab/tb8704f-build`](https://github.com/SnisLab/tb8704f-build).
+
+## Safety notes
+
+- The bootloader is not modified; test kernels are only started with `fastboot boot`.
+- GPIOs 0–3 and 135–138 belong to TrustZone (`gpio-reserved-ranges`); touching them crashes the SoC.
+- Do not use PSCI reset for test kernels; it causes a cold boot into Android.
+
+## History
+
+The project started in September 2026 with a diagnostic bring-up (former `diag/*` and
+`review/KERN-1-docs` branches, now removed). The crashes found back then were caused by the missing
+`other_ext` memory reservation.
 
 ## Related repositories
 
-- `SnisLab/android_recovery_lenovo_TB8704`
-- `SnisLab/android_kernel_lenovo_msm8953`
-- `SnisLab/android_device_lenovo_TB8704`
+- [`SnisLab/tb8704f-build`](https://github.com/SnisLab/tb8704f-build) – build environment and tools
+- [`SnisLab/android_device_lenovo_TB8704`](https://github.com/SnisLab/android_device_lenovo_TB8704) – Android device tree (planned: Android 16)
+- [`SnisLab/android_recovery_lenovo_TB8704`](https://github.com/SnisLab/android_recovery_lenovo_TB8704) – TWRP recovery tree
+- [`SnisLab/android_kernel_lenovo_msm8953`](https://github.com/SnisLab/android_kernel_lenovo_msm8953) – legacy 3.18 kernel (recovery)
+
+## License
+
+Kernel sources: GPL-2.0 (see `COPYING` in the kernel branches).
