@@ -62,11 +62,13 @@ Device tree `arch/arm64/boot/dts/qcom/apq8053-lenovo-tb8704f.dts`, plus:
 
 ## Automation
 
-- `stable-check` (weekly): when a new 6.12.y stable release appears, our patches are rebased onto it
-  (branch `update/6.12.N`), compile-tested, and an issue reports the result. `tb8704f/6.12.y` itself is
-  only updated after a test on the device.
-- `build` (manual): builds a branch or tag; for `tb8704f-v*` tags it attaches the kernel
-  (`Image.gz-dtb`), device tree and config to a GitHub release.
+- `stable-check` (weekly): when a new 6.12.y stable release appears, a commit "Linux 6.12.N" (tree of the stable tag,
+  child of the previous snapshot, so its diff is the stable update) is created, our patches are rebased onto it
+  (branch `update/6.12.N`), compile-tested, and a **pull request** into `tb8704f/6.12.y` is opened with the results.
+- After the device test, **merge the PR** (or label it `promote`): `promote` sets `tb8704f/6.12.y` to the tested PR head
+  (the merge commit itself is discarded), tags `tb8704f-v6.12.N-1` and starts the release build.
+- `build` (manual): builds a branch or tag; for `tb8704f-v*` tags it attaches the kernel (`Image.gz-dtb`), device
+  tree and config to a GitHub release.
 
 ## Building
 

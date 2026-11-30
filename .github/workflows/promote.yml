@@ -1,0 +1,60 @@
+name: promote
+
+# Takes a tested stable update into the release branch.
+# Trigger: the pull request update/6.12.N -> tb8704f/6.12.y is merged, or labelled "promote".
+# The merge commit itself is discarded: tb8704f/6.12.y is set to the tested head of the PR (a clean,
+# rebased patch series on top of the new stable snapshot), tagged tb8704f-v6.12.N-1, and the
+# release build is started for that tag.
+
+on:
+  pull_request:
+    types: [closed, labeled]
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  promote:
+    if: >-
+      startsWith(github.event.pull_request.head.ref, 'update/6.12.') &&
+      github.event.pull_request.base.ref == 'tb8704f/6.12.y' &&
+      ((github.event.action == 'closed' && github.event.pull_request.merged) ||
+       (github.event.action == 'labeled' && github.event.label.name == 'promote'))
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      BASE_REF: ${{ github.event.pull_request.base.ref }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Move the release branch to the tested head and tag it
+        run: |
+          set -euo pipefail
+          ver=${HEAD_REF#update/}
+          tag="tb8704f-v$ver-1"
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch -q origin "$HEAD_SHA"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+            echo "::error::tag $tag already exists"; exit 1
+          fi
+          git tag -a "$tag" "$HEAD_SHA" -m "TB-8704F on Linux $ver (PR #$PR, tested on the device)"
+          git push --force origin "$HEAD_SHA:refs/heads/$BASE_REF"
+          git push origin "refs/tags/$tag"
+          echo "tag=$tag" >> "$GITHUB_ENV"
+      - name: Start the release build
+        run: gh workflow run build.yml -f ref="$tag"
+      - name: Report
+        run: |
+          gh pr comment "$PR" --body "Promoted: \`$BASE_REF\` now points to $HEAD_SHA, tagged \`$tag\`, release build started."
+          if [ "${{ github.event.action }}" = labeled ]; then gh pr close "$PR" --delete-branch; else git push origin --delete "$HEAD_REF" || true; fi

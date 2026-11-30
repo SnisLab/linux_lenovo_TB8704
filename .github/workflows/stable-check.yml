@@ -13,6 +13,7 @@ on:
 permissions:
   contents: write
   issues: write
+  pull-requests: write
 
 jobs:
   check:
@@ -49,13 +50,15 @@ jobs:
           set -eu
           git config --global --add safe.directory "$PWD"
           latest=$(git ls-remote --tags "$STABLE_URL" 'v6.12.*' | grep -v '\^{}' | sed 's|.*refs/tags/v||' | sort -V | tail -1)
-          root=$(git rev-list --max-parents=0 HEAD | tail -1)
+          # newest stable snapshot commit on the branch ("Linux 6.12.N" by Greg Kroah-Hartman)
+          root=$(git log --format='%H %s' --author='Greg Kroah-Hartman' HEAD | grep -m1 -E ' Linux 6\.12\.[0-9]+$' | cut -d' ' -f1)
           cur=$(git log -1 --format=%s "$root" | sed -n 's/^Linux \(6\.12\.[0-9]*\).*/\1/p')
           echo "latest=$latest current=$cur root=$root"
           echo "root=$root" >> "$GITHUB_OUTPUT"
           if [ -z "$cur" ] || [ -z "$latest" ]; then echo "::error::cannot determine versions"; exit 1; fi
           if [ "$(printf '%s\n%s\n' "$cur" "$latest" | sort -V | tail -1)" = "$latest" ] && [ "$cur" != "$latest" ]; then
             if git ls-remote --exit-code --heads origin "update/$latest" >/dev/null 2>&1 \
+               || [ -n "$(gh pr list --state all --head "update/$latest" --json number --jq '.[0].number')" ] \
                || [ -n "$(gh issue list --state all --search "\"$latest available\" in:title" --json number --jq '.[0].number')" ]; then
               echo "update/$latest or its issue already exists, nothing to do"
               echo "new=false" >> "$GITHUB_OUTPUT"
@@ -82,9 +85,10 @@ jobs:
           GIT_AUTHOR_DATE=$(git log -1 --format=%aI "upstream-v$ver")
           export GIT_AUTHOR_DATE
           export GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"
-          new=$(git commit-tree "$tree" -m "Linux $ver
+          new=$(git commit-tree "$tree" -p "$old" -m "Linux $ver
 
-          Parentless snapshot of the upstream stable tag v$ver.")
+          Tree of the upstream stable tag v$ver, as successor of the previous stable snapshot
+          (the diff of this commit is the stable update).")
           git checkout -q -B "update/$ver" "$BRANCH" 2>/dev/null || git checkout -q -B "update/$ver" HEAD
           unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_AUTHOR_DATE GIT_COMMITTER_DATE
           if git rebase --onto "$new" "$old" "update/$ver" > /tmp/rebase.log 2>&1; then
@@ -125,15 +129,25 @@ jobs:
           pushed=no
           if [ "$rebase" = clean ] && git push origin "update/$ver"; then pushed=yes; fi
           {
-            echo "Upstream stable v$ver is available (branch is based on the snapshot of the previous release)."
+            echo "Upstream stable v$ver is available (our patches rebased onto it)."
             echo
             echo "- Rebase of our patches onto v$ver: **$rebase**"
             if [ "$rebase" != clean ]; then echo '- Conflicting files:'; sed 's/^/  - /' /tmp/conflicts.txt; fi
             echo "- Compile check (release + test, tb8704f-build): **$build**"
             echo "- Branch \`update/$ver\` pushed: $pushed"
             echo
-            echo "Next: test on the device manually, then retag \`tb8704f-v$ver-1\` and force-push \`$BRANCH\`."
+            echo "### Before merging"
+            echo "- [ ] Test kernel booted on the TB-8704F, falls back to recovery"
+            echo "- [ ] Soak test (CPU load, Wi-Fi, suspend) passed"
+            echo
+            echo "Merging this PR does not merge commits: the \`promote\` workflow sets \`$BRANCH\` to the tested head of"
+            echo "this PR, tags \`tb8704f-v$ver-1\` and starts the release build."
             echo
             echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           } > /tmp/issue.md
-          gh issue create --title "$ver available" --body-file /tmp/issue.md
+          if [ "$pushed" = yes ] && gh pr create --base "$BRANCH" --head "update/$ver" --title "Linux $ver" --body-file /tmp/issue.md; then
+            echo "pull request created"
+          else
+            echo "::warning::could not create a pull request (Settings > Actions > General > 'Allow GitHub Actions to create and approve pull requests'); opening an issue instead"
+            gh issue create --title "$ver available" --body-file /tmp/issue.md
+          fi
