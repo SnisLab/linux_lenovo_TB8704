@@ -15,6 +15,9 @@ permissions:
 
 jobs:
   build:
+    defaults:
+      run:
+        shell: bash
     runs-on: ubuntu-latest
     container: ghcr.io/snislab/tb8704f-build:24.04
     strategy:
