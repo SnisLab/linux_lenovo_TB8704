@@ -102,6 +102,10 @@ struct qcom_fg_chip {
 	struct workqueue_struct *sram_wq;
 	struct delayed_work sram_release_access_work;
 	spinlock_t sram_request_lock;
+	/* last plausible readings, see qcom_fg_get_property() */
+	struct mutex last_good_lock;
+	int last_voltage, last_current, last_temp;
+	bool have_voltage, have_current, have_temp;
 	spinlock_t sram_rw_lock;
 	int sram_requests;
 };
@@ -815,7 +819,61 @@ static enum power_supply_property qcom_fg_props[] = {
 	POWER_SUPPLY_PROP_TEMP_ALERT_MAX,
 };
 
+static int qcom_fg_get_property_raw(struct power_supply *psy,
+		enum power_supply_property psp,
+		union power_supply_propval *val);
+
+/*
+ * The first SRAM read after a resume from suspend can return garbage on the TB-8704F
+ * (e.g. 1.18 V and 1008 degC, seen right after "PM: suspend exit"). Android shuts the
+ * device down on such a temperature ("shutdown,thermal,battery"), so hand out the last
+ * plausible value instead of an impossible one.
+ */
 static int qcom_fg_get_property(struct power_supply *psy,
+		enum power_supply_property psp,
+		union power_supply_propval *val)
+{
+	struct qcom_fg_chip *chip = power_supply_get_drvdata(psy);
+	int *last, lo, hi;
+	bool *have;
+	int ret;
+
+	ret = qcom_fg_get_property_raw(psy, psp, val);
+	if (ret)
+		return ret;
+
+	switch (psp) {
+	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
+		last = &chip->last_voltage; have = &chip->have_voltage;
+		lo = 2500000; hi = 5000000;		/* uV */
+		break;
+	case POWER_SUPPLY_PROP_CURRENT_NOW:
+		last = &chip->last_current; have = &chip->have_current;
+		lo = -5000000; hi = 5000000;		/* uA */
+		break;
+	case POWER_SUPPLY_PROP_TEMP:
+		last = &chip->last_temp; have = &chip->have_temp;
+		lo = -400; hi = 800;			/* 0.1 degC */
+		break;
+	default:
+		return 0;
+	}
+
+	mutex_lock(&chip->last_good_lock);
+	if (val->intval >= lo && val->intval <= hi) {
+		*last = val->intval;
+		*have = true;
+	} else if (*have) {
+		dev_warn_ratelimited(chip->dev, "implausible reading %d for property %d, using %d\n",
+				     val->intval, psp, *last);
+		val->intval = *last;
+	}
+	mutex_unlock(&chip->last_good_lock);
+
+	return 0;
+}
+
+static int qcom_fg_get_property_raw(struct power_supply *psy,
 		enum power_supply_property psp,
 		union power_supply_propval *val)
 {
@@ -1081,6 +1139,8 @@ static int qcom_fg_probe(struct platform_device *pdev)
 	if (!chip) {
 		return -ENOMEM;
 	}
+
+	mutex_init(&chip->last_good_lock);
 
 	chip->dev = &pdev->dev;
 	data = of_device_get_match_data(&pdev->dev);
