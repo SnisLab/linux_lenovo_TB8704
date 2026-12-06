@@ -8,6 +8,7 @@
  * regulator instead.
  */
 
+#include <linux/kernel.h>
 #include <linux/bitfield.h>
 #include <linux/bits.h>
 #include <linux/i2c.h>
@@ -200,6 +201,13 @@ static void tusb422_remove(struct i2c_client *client)
 static void tusb422_shutdown(struct i2c_client *client)
 {
 	struct tusb422_chip *chip = i2c_get_clientdata(client);
+
+	/*
+	 * Only for power-off: with a restart the port must stay as it is, otherwise the
+	 * TB-8704F powers off instead of rebooting (seen 2026-12-06).
+	 */
+	if (system_state != SYSTEM_POWER_OFF && system_state != SYSTEM_HALT)
+		return;
 
 	disable_irq(client->irq);
 

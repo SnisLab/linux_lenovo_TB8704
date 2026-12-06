@@ -1683,6 +1683,10 @@ static void smbchg_shutdown(struct platform_device *pdev)
 	if (!chip)
 		return;
 
+	/* Only for power-off, a restart must not touch the OTG setup (it then powers off instead of rebooting) */
+	if (system_state != SYSTEM_POWER_OFF && system_state != SYSTEM_HALT)
+		return;
+
 	/*
 	 * Leave the OTG boost off and its enable control at the hardware
 	 * default: the setting survives power-off, and the vendor bootloader
