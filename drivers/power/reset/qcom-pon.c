@@ -86,10 +86,7 @@ static int pm8916_pon_sys_off_prepare(struct sys_off_data *data)
 {
 	struct pm8916_pon *pon = data->cb_data;
 
-	if (data->mode == SYS_OFF_MODE_POWER_OFF_PREPARE)
-		pm8916_pon_set_ps_hold_type(pon, PON_SHUTDOWN);
-	else
-		pm8916_pon_set_ps_hold_type(pon, warm_reset ? PON_WARM_RESET : PON_HARD_RESET);
+	pm8916_pon_set_ps_hold_type(pon, PON_SHUTDOWN);
 
 	return NOTIFY_DONE;
 }
@@ -124,11 +121,11 @@ static int pm8916_pon_probe(struct platform_device *pdev)
 					      pm8916_pon_sys_off_prepare, pon);
 	if (error)
 		return error;
-	error = devm_register_sys_off_handler(&pdev->dev, SYS_OFF_MODE_RESTART_PREPARE,
-					      SYS_OFF_PRIO_DEFAULT,
-					      pm8916_pon_sys_off_prepare, pon);
-	if (error)
-		return error;
+	/*
+	 * No restart-prepare handler: reprogramming the PS_HOLD type before a restart makes the
+	 * TB-8704F power off instead of rebooting (tested 2026-12-06 with the tb_restart_skip knob).
+	 * The type left by the bootloader (or set at probe with warm_reset) is right for a restart.
+	 */
 
 	if (warm_reset) {
 		unsigned int c1 = 0, c2 = 0;
