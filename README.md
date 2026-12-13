@@ -9,8 +9,8 @@ All results below were verified on a real device (temporary `fastboot boot`, not
 
 | Ref | Content |
 |---|---|
-| `tb8704f/6.12.y` | **Current branch.** Linux 6.12 LTS (now 6.12.119) + msm8953-mainline + TB-8704F patches. Rebased onto each new 6.12.y stable release after testing. |
-| `tb8704f-v6.12.119-1` | Tested state on 6.12.119 (2026-11-29). |
+| `tb8704f/6.12.y` | **Current branch.** Linux 6.12 LTS (now 6.12.120) + msm8953-mainline + TB-8704F patches, including the restart/battery fixes and the Android memfd shim (see below). Rebased onto each new 6.12.y stable release after testing. |
+| `tb8704f-v6.12.119-1` | Last fully tested state (6.12.119, 2026-11-29). 6.12.120 plus the fixes below is on the branch but not yet tagged: the boot test is pending. |
 | `tb8704f-v6.12.0-1` | Tested state on 6.12.0 (2026-11-28), superseded. |
 | `msm8953-base/6.12.119` | msm8953-mainline patches on 6.12.119 (base of the TB-8704F patch series). |
 | `base/msm8953-6.12-19eb0cc4` | Original bring-up base (msm8953-mainline 6.12 snapshot + first TB-8704F scaffold). |
@@ -19,7 +19,7 @@ All results below were verified on a real device (temporary `fastboot boot`, not
 Tags never move; the `tb8704f/6.12.y` branch is rewritten on every stable update, so always use a tag
 for reproducible builds. The 6.12.119 base is imported as a single snapshot commit (no older history).
 
-## Hardware status (6.12.119)
+## Hardware status (6.12.119, restart/battery fixes since 6.12.120)
 
 | Area | Status | Notes |
 |---|---|---|
@@ -39,7 +39,7 @@ for reproducible builds. The 6.12.119 base is imported as a single snapshot comm
 | USB | ✔ | gadget; USB-C OTG host via TI TUSB422 (new TCPCI driver); USB PD disabled |
 | Cameras | ✔ (raw) | rear IMX219 + front OV5695 via CAMSS RDI (raw Bayer), DW9718S focus motor |
 | Suspend | ✔ | s2idle, wake by RTC and power key |
-| Power off / reboot | ✔ | PMIC PS_HOLD handling fixed |
+| Power off / reboot | ✔ | PMIC PS_HOLD handling fixed; restart no longer powers off (qcom-pon sets the PS_HOLD type for power-off only) |
 | Fingerprint | ✘ | Goodix sensor is owned by a TrustZone app; not usable on mainline |
 | Headset microphone | ? | not tested (no headset) |
 
@@ -56,9 +56,21 @@ Device tree `arch/arm64/boot/dts/qcom/apq8053-lenovo-tb8704f.dts`, plus:
 - `pmdomain`: cpr4pd mem-acc corner and word-aligned fuse reads (needed since 6.12.11x)
 - `clk`: apcs-msm8953 XO parent
 - `media`: DW9718S support (backport), camss power-domain fix
-- `power/reset`: qcom-pon PS_HOLD type before power off / restart
+- `power/reset`: qcom-pon programs the PS_HOLD type for power-off only, restart keeps the warm reset; the restart path no longer runs the OTG/port power-off
+- `power/supply`: qcom_fg ignores implausible readings after resume (a garbage reading caused a thermal shutdown)
+- `mm`: ANDROID memfd ashmem shim (`CONFIG_MEMFD_ASHMEM_SHIM`, default off), see below
 - QRTR bus + Qualcomm Sensor Manager (IIO) + in-kernel sensors registry (backports of posted series)
 - fail-safe test infrastructure (only active with kernel command line options)
+
+## Android
+
+The same kernel runs **Android 16 (LineageOS 23.2)** from the internal eMMC. Android needs a few extra options
+(cgroup v1 cpuset/memcg, dmabuf heaps, `SW_SYNC`, uinput, RTC to system time, exFAT, `MEMFD_ASHMEM_SHIM`); the
+ready-made config is `config/tb8704f-android.config` in
+[`SnisLab/tb8704f-build`](https://github.com/SnisLab/tb8704f-build). Mainline has no ashmem driver, so
+`CONFIG_MEMFD_ASHMEM_SHIM` answers the ashmem ioctls on memfds the way the Android Common Kernel does.
+The matching device tree, HALs and patches are in
+[`SnisLab/android_device_lenovo_TB8704`](https://github.com/SnisLab/android_device_lenovo_TB8704).
 
 ## Automation
 
@@ -90,7 +102,7 @@ The project started in September 2026 with a diagnostic bring-up (former `diag/*
 ## Related repositories
 
 - [`SnisLab/tb8704f-build`](https://github.com/SnisLab/tb8704f-build) – build environment and tools
-- [`SnisLab/android_device_lenovo_TB8704`](https://github.com/SnisLab/android_device_lenovo_TB8704) – Android device tree (planned: Android 16)
+- [`SnisLab/android_device_lenovo_TB8704`](https://github.com/SnisLab/android_device_lenovo_TB8704) – Android 16 device tree (LineageOS 23.2, PixelOS next)
 - [`SnisLab/android_recovery_lenovo_TB8704`](https://github.com/SnisLab/android_recovery_lenovo_TB8704) – TWRP recovery tree
 - [`SnisLab/android_kernel_lenovo_msm8953`](https://github.com/SnisLab/android_kernel_lenovo_msm8953) – legacy 3.18 kernel (recovery)
 
