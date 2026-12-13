@@ -464,6 +464,8 @@ SYSCALL_DEFINE2(memfd_create,
 		error = PTR_ERR(file);
 		goto err_fd;
 	}
+	if (!(flags & MFD_HUGETLB))
+		SHMEM_I(file_inode(file))->flags |= SHMEM_FL_MEMFD;
 	file->f_mode |= FMODE_LSEEK | FMODE_PREAD | FMODE_PWRITE;
 	/* a regular file like any other: POSIX.1-2008/SUSv4 Section XSI 2.9.7 */
 	file->f_mode |= FMODE_ATOMIC_POS;

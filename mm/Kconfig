@@ -1236,6 +1236,19 @@ config SECRETMEM
 	  memory areas visible only in the context of the owning process and
 	  not mapped to other processes and other kernel page tables.
 
+config MEMFD_ASHMEM_SHIM
+	bool "ashmem ioctl compatibility on memfd (Android)"
+	depends on MEMFD_CREATE && SHMEM
+	help
+	  Answer the Android ashmem ioctls (ASHMEM_GET_SIZE, GET_NAME,
+	  GET_PROT_MASK, SET_PROT_MASK, PIN/UNPIN, ...) on memfd files.
+	  Android's libcutils only uses memfd instead of /dev/ashmem if
+	  the kernel supports these ioctls on a memfd. Ported from the
+	  Android Common Kernel.
+
+	  If unsure, say N. Say Y when running an Android userspace on
+	  a kernel without the ashmem driver.
+
 config ANON_VMA_NAME
 	bool "Anonymous VMA name support"
 	depends on PROC_FS && ADVISE_SYSCALLS && MMU
