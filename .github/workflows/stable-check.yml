@@ -1,9 +1,11 @@
 name: stable-check
 
-# Weekly: is there a newer v6.12.N stable release than the snapshot root of tb8704f/6.12.y?
-# If so: new parentless snapshot, rebase of our patches onto it (branch update/6.12.N),
-# compile check with SnisLab/tb8704f-build, and an issue with the result.
-# tb8704f/6.12.y itself is never touched (device testing is manual).
+# Weekly: is there a newer v6.12.N stable release than the SUBLEVEL in the Makefile of tb8704f/6.12.y?
+# If so: the diff between the upstream tags v6.12.<current> and v6.12.N is applied (3-way) on top of the
+# branch as one commit "Linux 6.12.N" (branch update/6.12.N), compile check with SnisLab/tb8704f-build,
+# pull request into tb8704f/6.12.y. The history stays linear; it does not matter how earlier pull
+# requests were merged. A conflict opens an issue and fails the run (red = needs a human).
+# tb8704f/6.12.y itself is never touched here (device testing is manual, see promote.yml).
 
 on:
   schedule:
@@ -29,7 +31,7 @@ jobs:
     outputs:
       new: ${{ steps.find.outputs.new }}
       ver: ${{ steps.find.outputs.ver }}
-      rebase: ${{ steps.rebase.outputs.result }}
+      rebase: ${{ steps.apply.outputs.result }}
     steps:
       - name: Install gh
         run: |
@@ -50,61 +52,52 @@ jobs:
           set -eu
           git config --global --add safe.directory "$PWD"
           latest=$(git ls-remote --tags "$STABLE_URL" 'v6.12.*' | grep -v '\^{}' | sed 's|.*refs/tags/v||' | sort -V | tail -1)
-          # newest stable snapshot commit on the branch ("Linux 6.12.N" by Greg Kroah-Hartman)
-          root=$(git log --format='%H %s' --author='Greg Kroah-Hartman' HEAD | grep -m1 -E ' Linux 6\.12\.[0-9]+$' | cut -d' ' -f1)
-          cur=$(git log -1 --format=%s "$root" | sed -n 's/^Linux \(6\.12\.[0-9]*\).*/\1/p')
-          echo "latest=$latest current=$cur root=$root"
-          echo "root=$root" >> "$GITHUB_OUTPUT"
-          if [ -z "$cur" ] || [ -z "$latest" ]; then echo "::error::cannot determine versions"; exit 1; fi
-          if [ "$(printf '%s\n%s\n' "$cur" "$latest" | sort -V | tail -1)" = "$latest" ] && [ "$cur" != "$latest" ]; then
+          maj=$(sed -n 's/^VERSION = *//p' Makefile | head -1)
+          pl=$(sed -n 's/^PATCHLEVEL = *//p' Makefile | head -1)
+          sl=$(sed -n 's/^SUBLEVEL = *//p' Makefile | head -1)
+          cur="$maj.$pl.$sl"
+          echo "latest=$latest current=$cur"
+          if [ "$maj.$pl" != "6.12" ] || [ -z "$sl" ] || [ -z "$latest" ]; then echo "::error::cannot determine versions"; exit 1; fi
+          echo "cur=$cur" >> "$GITHUB_OUTPUT"
+          echo "ver=$latest" >> "$GITHUB_OUTPUT"
+          if [ "$cur" != "$latest" ] && [ "$(printf '%s\n%s\n' "$cur" "$latest" | sort -V | tail -1)" = "$latest" ]; then
             if git ls-remote --exit-code --heads origin "update/$latest" >/dev/null 2>&1 \
-               || [ -n "$(gh pr list --state all --head "update/$latest" --json number --jq '.[0].number')" ] \
-               || [ -n "$(gh issue list --state all --search "\"$latest available\" in:title" --json number --jq '.[0].number')" ]; then
-              echo "update/$latest or its issue already exists, nothing to do"
+               || [ -n "$(gh pr list --state open --head "update/$latest" --json number --jq '.[0].number')" ] \
+               || [ -n "$(gh issue list --state open --search "\"$latest available\" in:title" --json number --jq '.[0].number')" ]; then
+              echo "update/$latest or its open issue already exists, nothing to do"
               echo "new=false" >> "$GITHUB_OUTPUT"
             else
               echo "new=true" >> "$GITHUB_OUTPUT"
             fi
-            echo "ver=$latest" >> "$GITHUB_OUTPUT"
           else
+            echo "branch is up to date"
             echo "new=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: Snapshot commit and rebase
-        id: rebase
+      - name: Apply the stable update on top of the branch
+        id: apply
         if: steps.find.outputs.new == 'true'
         working-directory: linux
         run: |
           set -u
-          ver=${{ steps.find.outputs.ver }}; old=${{ steps.find.outputs.root }}
+          ver=${{ steps.find.outputs.ver }}; cur=${{ steps.find.outputs.cur }}
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch --depth 1 "$STABLE_URL" "refs/tags/v$ver:refs/tags/upstream-v$ver"
-          tree=$(git rev-parse "upstream-v$ver^{tree}")
-          export GIT_AUTHOR_NAME="Greg Kroah-Hartman" GIT_AUTHOR_EMAIL="gregkh@linuxfoundation.org"
-          export GIT_COMMITTER_NAME="Greg Kroah-Hartman" GIT_COMMITTER_EMAIL="gregkh@linuxfoundation.org"
-          GIT_AUTHOR_DATE=$(git log -1 --format=%aI "upstream-v$ver")
-          export GIT_AUTHOR_DATE
-          export GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"
-          new=$(git commit-tree "$tree" -p "$old" -m "Linux $ver
-
-          Tree of the upstream stable tag v$ver, as successor of the previous stable snapshot
-          (the diff of this commit is the stable update).")
-          git checkout -q -B "update/$ver" "$BRANCH" 2>/dev/null || git checkout -q -B "update/$ver" HEAD
-          unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_AUTHOR_DATE GIT_COMMITTER_DATE
-          if git rebase --onto "$new" "$old" "update/$ver" > /tmp/rebase.log 2>&1; then
+          git fetch -q --depth 1 "$STABLE_URL" "refs/tags/v$cur:refs/tags/upstream-v$cur" "refs/tags/v$ver:refs/tags/upstream-v$ver"
+          git checkout -q -B "update/$ver" HEAD
+          git diff --binary "upstream-v$cur" "upstream-v$ver" > /tmp/stable.diff
+          wc -l /tmp/stable.diff
+          if git apply --3way --index /tmp/stable.diff > /tmp/apply.log 2>&1; then
+            git commit -q -m "Linux $ver" -m "Stable update v$cur -> v$ver: the diff of the upstream tags applied on top of the branch (3-way)."
             echo "result=clean" >> "$GITHUB_OUTPUT"
-            echo "ok" > /tmp/rebase.state
           else
-            git status --short | grep -E '^(UU|AA|DU|UD|AU|UA|DD)' | sed 's/^...//' > /tmp/conflicts.txt || true
-            git rebase --abort || true
+            git diff --name-only --diff-filter=U > /tmp/conflicts.txt || true
+            grep -E '^error|conflict|Conflict' /tmp/apply.log | head -20 >> /tmp/conflicts.txt || true
             echo "result=conflicts" >> "$GITHUB_OUTPUT"
-            echo "conflict" > /tmp/rebase.state
-            # keep a branch to inspect: plain snapshot without our patches is useless, so only report
           fi
-          cat /tmp/rebase.log
+          cat /tmp/apply.log
       - name: Build check (release + test)
         id: build
-        if: steps.rebase.outputs.result == 'clean'
+        if: steps.apply.outputs.result == 'clean'
         run: |
           set -u
           git clone --depth 1 https://github.com/SnisLab/tb8704f-build.git build
@@ -117,37 +110,41 @@ jobs:
           echo "result=$res" >> "$GITHUB_OUTPUT"
           tail -n 20 build-*.log || true
         continue-on-error: true
-      - name: Push update branch and open issue
+      - name: Push update branch, open pull request or issue
+        id: report
         if: steps.find.outputs.new == 'true'
         working-directory: linux
         run: |
           set -u
-          ver=${{ steps.find.outputs.ver }}
-          rebase=${{ steps.rebase.outputs.result }}
+          ver=${{ steps.find.outputs.ver }}; cur=${{ steps.find.outputs.cur }}
+          applied=${{ steps.apply.outputs.result }}
           build=${{ steps.build.outputs.result }}
-          [ -n "$build" ] || build="not run (rebase had conflicts)"
+          [ -n "$build" ] || build="not run (stable diff did not apply)"
           pushed=no
-          if [ "$rebase" = clean ] && git push origin "update/$ver"; then pushed=yes; fi
+          if [ "$applied" = clean ] && git push origin "update/$ver"; then pushed=yes; fi
           {
-            echo "Upstream stable v$ver is available (our patches rebased onto it)."
+            echo "Upstream stable v$ver is available (diff v$cur -> v$ver applied on top of \`$BRANCH\`)."
             echo
-            echo "- Rebase of our patches onto v$ver: **$rebase**"
-            if [ "$rebase" != clean ]; then echo '- Conflicting files:'; sed 's/^/  - /' /tmp/conflicts.txt; fi
+            echo "- Stable diff applied: **$applied**"
+            if [ "$applied" != clean ]; then echo '- Conflicts:'; sed 's/^/  - /' /tmp/conflicts.txt; fi
             echo "- Compile check (release + test, tb8704f-build): **$build**"
             echo "- Branch \`update/$ver\` pushed: $pushed"
             echo
-            echo "### Before merging"
+            echo "### Before promoting"
             echo "- [ ] Test kernel booted on the TB-8704F, falls back to recovery"
             echo "- [ ] Soak test (CPU load, Wi-Fi, suspend) passed"
             echo
-            echo "Merging this PR does not merge commits: the \`promote\` workflow sets \`$BRANCH\` to the tested head of"
-            echo "this PR, tags \`tb8704f-v$ver-1\` and starts the release build."
+            echo "No manual merge needed: add the label \`promote\` to this pull request. The \`promote\` workflow then"
+            echo "moves \`$BRANCH\` to the tested head, tags \`tb8704f-v$ver-1\`, starts the release build and closes the PR."
+            echo "(Merging with the merge button also works: the workflow then tags the merged state.)"
             echo
             echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           } > /tmp/issue.md
           if [ "$pushed" = yes ] && gh pr create --base "$BRANCH" --head "update/$ver" --title "Linux $ver" --body-file /tmp/issue.md; then
             echo "pull request created"
           else
-            echo "::warning::could not create a pull request (Settings > Actions > General > 'Allow GitHub Actions to create and approve pull requests'); opening an issue instead"
+            echo "::warning::no pull request created (conflicts, or Settings > Actions > General > 'Allow GitHub Actions to create and approve pull requests'); opening an issue instead"
             gh issue create --title "$ver available" --body-file /tmp/issue.md
           fi
+          # a conflict must be visible: red run
+          [ "$applied" = clean ] || { echo "::error::stable diff v$cur -> v$ver does not apply cleanly"; exit 1; }
